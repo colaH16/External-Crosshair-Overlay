@@ -32,6 +32,7 @@ namespace External_Crosshair_Overlay.Config
         string dotColor;
         public string DotColor { get => dotColor ?? Color; set => dotColor = value; }
         public string Color { get; set; } = "#C020FF";
+        public bool HideOnRightClick { get; set; } = true;
         public double Opacity { get; set; } = 0.85;
         public string Image { get; set; } = "";
         public double ImageScale { get; set; } = 1;

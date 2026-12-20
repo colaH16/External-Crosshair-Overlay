@@ -53,6 +53,20 @@ class Checks
         Check(!state.Visible, "right remains held");
         state.Buttons(8);
         Check(state.Visible, "clear all");
+        state.HideOnRightClick = false;
+        state.Buttons(4);
+        Check(state.Visible, "ignore right hold when unchecked");
+        state.Buttons(64);
+        Check(!state.Visible, "side button still hides");
+        state.Buttons(128);
+        Check(state.Visible, "side release while ignoring right");
+        state.HideOnRightClick = true;
+        Check(!state.Visible, "enable mid-hold");
+        state.HideOnRightClick = false;
+        Check(state.Visible, "disable mid-hold");
+        state.Toggle();
+        state.Buttons(8);
+        Check(!state.Visible, "ignored release respects manual hide");
         string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -65,6 +79,7 @@ class Checks
             var pubg = store.Load("TslGame.exe");
             Check(pubg.Opacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
             pubg.Color = "#1234EF";
+            pubg.HideOnRightClick = false;
             pubg.Thickness = 9;
             pubg.OutlineThickness = 3;
             pubg.DotOutlineThickness = 0;
@@ -76,6 +91,7 @@ class Checks
             pubg.OffsetY = -13;
             store.Save(pubg);
             var loaded = store.Load("tslgame.EXE");
+            Check(!loaded.HideOnRightClick && store.Load("other.exe").HideOnRightClick, "per-game right-click option");
             Check(loaded.Thickness == 9 && loaded.Reach == Reach.Game && loaded.Color == "#1234EF"
                 && loaded.DotSize == 0 && loaded.OffsetY == -13, "round trip");
             Check(store.Load("other.exe").Thickness == 2, "separate game profiles");
@@ -88,6 +104,7 @@ class Checks
                 "<OverlayConfig Game='Other.exe'><Outline>true</Outline><Color>#AA0099</Color></OverlayConfig>" +
                 "</ArrayOfOverlayConfig>");
             var old = store.Load("Default");
+            Check(old.HideOnRightClick, "legacy right-click default");
             Check(old.DotColor == "#00ABCD" && old.OutlineThickness == 0 && old.DotOutlineThickness == 0,
                 "legacy outlines off");
             old.DotColor = "#000000";

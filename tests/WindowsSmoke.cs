@@ -55,6 +55,19 @@ class WindowsSmoke
         if (arm.IsEnabled) throw new Exception("Monitor reach");
         Console.WriteLine("PASS independent UI controls");
 
+        var hide = (CheckBox)main.FindName("HideOnRightClick");
+        var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var state = (InputState)main.GetType().GetField("state", fields).GetValue(main);
+        var settings = (OverlayConfig)main.GetType().GetField("config", fields).GetValue(main);
+        if (hide.IsChecked != true || !hide.IsEnabled) throw new Exception("Right-click checkbox default");
+        state.Buttons(4);
+        hide.IsChecked = false;
+        if (!state.Visible || settings.HideOnRightClick) throw new Exception("Disable right-click hiding");
+        hide.IsChecked = true;
+        if (state.Visible || !settings.HideOnRightClick) throw new Exception("Enable right-click hiding");
+        state.Buttons(8);
+        Console.WriteLine("PASS right-click checkbox updates live state and profile");
+
         var line = (ColorField)main.FindName("LineFill");
         var edge = (ColorField)main.FindName("LineEdge");
         var dot = (ColorField)main.FindName("DotFill");

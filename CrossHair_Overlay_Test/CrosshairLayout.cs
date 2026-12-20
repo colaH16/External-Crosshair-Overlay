@@ -39,13 +39,17 @@ namespace External_Crosshair_Overlay
     public sealed class InputState
     {
         // RAWMOUSE.usButtonFlags: right, X1 and X2 each have separate down/up bits.
+        const int Right = 0x0004, Sides = 0x0040 | 0x0100;
         int held;
+        public bool HideOnRightClick { get; set; } = true;
         public bool Disabled { get; private set; }
-        public bool Visible => !Disabled && held == 0;
+        // Track even ignored presses so the checkbox takes effect mid-hold.
+        public bool Visible => !Disabled && (held & Sides) == 0 &&
+            (!HideOnRightClick || (held & Right) == 0);
         public void Toggle() { Disabled = !Disabled; }
         public void Buttons(int flags)
         {
-            const int down = 0x0004 | 0x0040 | 0x0100;
+            const int down = Right | Sides;
             held |= flags & down;
             held &= ~((flags >> 1) & down);
         }

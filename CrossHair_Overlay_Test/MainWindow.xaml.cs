@@ -132,6 +132,7 @@ namespace External_Crosshair_Overlay
             Gap.Value = value.Gap;
             Dot.Value = value.DotSize;
             Alpha.Value = value.Opacity * 100;
+            HideOnRightClick.IsChecked = value.HideOnRightClick;
             Scale.Value = value.ImageScale * 100;
             LineBorder.Value = value.OutlineThickness;
             DotBorder.Value = value.DotOutlineThickness;
@@ -189,6 +190,8 @@ namespace External_Crosshair_Overlay
             MatchLineButton.IsEnabled = LineFill.Valid;
             MatchDotButton.IsEnabled = DotFill.Valid;
             CopyButton.IsEnabled = LineFill.Valid && LineEdge.Valid;
+            config.HideOnRightClick = HideOnRightClick.IsChecked == true;
+            state.HideOnRightClick = config.HideOnRightClick;
             config.Opacity = Alpha.Value / 100;
             config.ImageScale = Scale.Value / 100;
             Arm.IsEnabled = config.Reach == Reach.Fixed;
