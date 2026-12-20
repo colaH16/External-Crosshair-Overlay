@@ -34,7 +34,7 @@ namespace External_Crosshair_Overlay
         void LoadMouseRows()
         {
             MouseTip.Text = config.UseAlternate
-                ? "누르는 동안은 버튼을 놓으면 복귀합니다. 전환은 다시 누를 때까지 유지합니다."
+                ? "누르는 동안은 버튼을 놓으면 복귀합니다. 창으로 돌아오면 전환은 초기화되고 홀드는 현재 버튼을 따릅니다."
                 : "모양 탭에서 보조 프리셋을 켜면 보조 사용과 전환을 지정할 수 있습니다.";
             for (int i = 0; i < mouseMenus.Length; ++i)
             {

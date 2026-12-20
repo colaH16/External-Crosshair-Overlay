@@ -52,6 +52,28 @@ class Checks
         }
         Check(armsMatch, "48 arm combinations across fixed, game and monitor reach");
 
+        // AC-025, AC-027: map physical buttons in the destination profile.
+        var focusProfile = new OverlayConfig { UseAlternate = true, RightAction = InputAction.HoldAlternate,
+            X1Action = InputAction.ToggleHide, X2Action = InputAction.ToggleAlternate };
+        var focusState = new InputState(focusProfile);
+        focusState.Buttons(64 | 256);
+        Check(!focusState.Visible && focusState.AlternateActive, "both toggles active");
+        focusState.Resume(64 | 256);
+        focusState.Buttons(64 | 256);
+        Check(focusState.Visible && !focusState.AlternateActive, "return resets toggles and ignores repeat");
+        focusState.Buttons(128 | 512);
+        focusState.Buttons(64 | 256);
+        Check(!focusState.Visible && focusState.AlternateActive, "fresh edge required after focus");
+        focusState.Resume(4);
+        Check(focusState.Visible && focusState.AlternateActive, "button pressed while away");
+        focusState.Resume(0);
+        Check(focusState.Visible && !focusState.AlternateActive, "released outside");
+        focusProfile.RightAction = InputAction.HoldHide;
+        focusState.Resume(4);
+        Check(!focusState.Visible && !focusState.AlternateActive, "new profile maps held button");
+        focusState.SyncButtons(0);
+        Check(focusState.Visible, "unplug clears stale hold");
+
         var state = new InputState();
         state.Buttons(4);
         Check(!state.Visible, "right down");

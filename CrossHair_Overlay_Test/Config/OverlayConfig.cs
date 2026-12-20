@@ -155,6 +155,7 @@ namespace External_Crosshair_Overlay.Config
             }
         }
         public Shortcut[] Shortcuts { get; set; } = Shortcut.Defaults();
+        public bool HideWhenUnfocused { get; set; }
         public bool UseAlternate { get; set; }
         public SightStyle Alternate { get; set; }
 

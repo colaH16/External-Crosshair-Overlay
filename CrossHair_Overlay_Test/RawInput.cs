@@ -41,6 +41,16 @@ namespace External_Crosshair_Overlay
 
         static readonly uint HeaderSize = (uint)Marshal.SizeOf(typeof(Header));
         static readonly uint PacketSize = (uint)Marshal.SizeOf(typeof(Packet));
+        delegate void ForegroundCallback(IntPtr hook, uint id, IntPtr hwnd, int obj, int child, uint thread, uint time);
+        [DllImport("user32.dll")]
+        static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, ForegroundCallback handler,
+            uint process, uint thread, uint flags);
+        [DllImport("user32.dll")]
+        static extern bool UnhookWinEvent(IntPtr hook);
+
+        readonly ForegroundCallback foreground;
+        readonly IntPtr foregroundHook;
+        readonly Action resync;
         readonly HwndSource source;
         readonly Action<int> mouse;
         readonly Action<int, bool> key;
@@ -54,14 +64,21 @@ namespace External_Crosshair_Overlay
             return RegisterRawInputDevices(devices, 2, (uint)Marshal.SizeOf(typeof(Device)));
         }
 
-        public RawInput(IntPtr hwnd, Action<int> mouse, Action<int, bool> key)
+        public RawInput(IntPtr hwnd, Action<int> mouse, Action<int, bool> key,
+            Action<IntPtr> focus, Action resync)
         {
             source = HwndSource.FromHwnd(hwnd);
             this.mouse = mouse;
             this.key = key;
-            if (!Register(hwnd, 0x100)) throw new Win32Exception(Marshal.GetLastWin32Error()); // INPUTSINK
+            this.resync = resync;
+            if (!Register(hwnd, 0x2100)) throw new Win32Exception(Marshal.GetLastWin32Error()); // INPUTSINK
             source.AddHook(Receive);
+            // EVENT_SYSTEM_FOREGROUND, out of context. Track() also reconciles missed events.
+            foreground = (hook, id, window, obj, child, thread, time) => focus(window);
+            foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, foreground, 0, 0, 0);
         }
+
+        public static bool IsDown(int key) => GetAsyncKeyState(key) < 0;
 
         public static int CurrentButtons() =>
             (GetAsyncKeyState(1) < 0 ? 1 : 2) |
@@ -72,6 +89,8 @@ namespace External_Crosshair_Overlay
 
         IntPtr Receive(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == 0x00FE || (msg == 0x0218 && (wParam.ToInt64() == 18 || wParam.ToInt64() == 7)))
+                resync(); // WM_INPUT_DEVICE_CHANGE or resume from sleep
             if (msg != 0x00FF) return IntPtr.Zero; // WM_INPUT
             uint size = PacketSize;
             Packet p;
@@ -85,6 +104,7 @@ namespace External_Crosshair_Overlay
 
         public void Dispose()
         {
+            if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
             source.RemoveHook(Receive);
             Register(IntPtr.Zero, 1); // RIDEV_REMOVE
         }

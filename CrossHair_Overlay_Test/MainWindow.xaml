@@ -217,6 +217,8 @@
                     <TextBlock Text="마우스" FontWeight="SemiBold" Foreground="#5032AD"/>
                     <TextBlock x:Name="MouseTip" Margin="0,4,0,8" Foreground="#51566F" TextWrapping="Wrap"/>
                     <StackPanel x:Name="MouseRows"/>
+                    <CheckBox x:Name="HideUnfocused" Content="다른 창으로 전환하면 조준선 숨기기"
+                              Margin="0,12,0,0" Style="{StaticResource PartToggle}"/>
                   </StackPanel>
                 </Border>
               </StackPanel>

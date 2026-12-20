@@ -90,6 +90,14 @@ namespace External_Crosshair_Overlay
             }
         }
 
+        // AC-025/027: taking a snapshot must not manufacture a new down edge.
+        public void Resume(int buttons)
+        {
+            Disabled = false;
+            AlternateSelected = false;
+            SyncButtons(buttons);
+        }
+
         public void SyncButtons(int flags) { pressed = flags & 0x155; }
     }
 }

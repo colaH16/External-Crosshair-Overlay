@@ -64,7 +64,7 @@ namespace External_Crosshair_Overlay
         RawInput input;
         Target target;
         InputState state = new InputState();
-        bool loading = true, adjusting, plusDown, minusDown;
+        bool loading = true, adjusting, plusDown, minusDown, focused;
 
         string savedSnapshot;
         Func<MessageBoxResult> askBeforeLeaving;
@@ -91,7 +91,7 @@ namespace External_Crosshair_Overlay
             {
                 store = new ConfigSaver(System.Windows.Forms.Application.ExecutablePath,
                     Environment.GetCommandLineArgs().Contains("--documents", StringComparer.OrdinalIgnoreCase));
-                input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey);
+                input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, ForegroundChanged, ResyncButtons);
             }
             catch (Exception ex)
             {
@@ -122,6 +122,7 @@ namespace External_Crosshair_Overlay
                 return;
             }
             tracker.Stop();
+            target = null;
             input?.Dispose();
             overlay.Close();
         }
@@ -292,9 +293,9 @@ namespace External_Crosshair_Overlay
 
         void SetConnection()
         {
-            adjusting = plusDown = minusDown = false;
+            focused = target != null && GetForegroundWindow() == target.Handle;
             state = new InputState(config);
-            state.SyncButtons(RawInput.CurrentButtons());
+            ResetInput();
             Profile.Text = config.Game == "Default" ? "기본 설정" :
                 config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
             Status.Text = target != null ? "게임 창에 연결했습니다." :
@@ -308,6 +309,7 @@ namespace External_Crosshair_Overlay
             SetConnection();
             string status = Status.Text;
             editingAlternate = false;
+            HideUnfocused.IsChecked = config.HideWhenUnfocused;
             EnableAlternate.IsChecked = config.UseAlternate;
             EditorChoice.SelectedIndex = 0;
             EditorChoice.IsEnabled = config.UseAlternate;
@@ -381,6 +383,37 @@ namespace External_Crosshair_Overlay
             DotEdge.Value = value.EffectiveDotOutlineColor;
         }
 
+        void ResetInput()
+        {
+            state.Resume(RawInput.CurrentButtons());
+            plusDown = RawInput.IsDown(0xBB);
+            minusDown = RawInput.IsDown(0xBD);
+            adjusting = false;
+        }
+
+        void ForegroundChanged(IntPtr hwnd)
+        {
+            if (target == null || config == null) return;
+            bool next = hwnd == target.Handle;
+            if (next == focused) return;
+            focused = next;
+            if (focused)
+            {
+                ResetInput();
+                ApplyOutput();
+                overlay.Track(target.Handle, config.Style(state.AlternateActive).Reach);
+            }
+            UpdateVisibility();
+        }
+
+        void ResyncButtons()
+        {
+            if (target == null || config == null) return;
+            state.SyncButtons(RawInput.CurrentButtons());
+            ApplyOutput();
+            UpdateVisibility();
+        }
+
         void Track()
         {
             if (target != null && !target.Alive)
@@ -401,6 +434,7 @@ namespace External_Crosshair_Overlay
                 adjusting = false;
                 Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
             }
+            if (target != null) ForegroundChanged(GetForegroundWindow());
             overlay.Track(target?.Handle ?? IntPtr.Zero, config.Style(state.AlternateActive).Reach);
         }
 
@@ -438,6 +472,7 @@ namespace External_Crosshair_Overlay
         void Apply()
         {
             if (loading) return;
+            config.HideWhenUnfocused = HideUnfocused.IsChecked == true;
             Editing.Reach = (Reach)Mode.SelectedIndex;
             Editing.Length = (int)Arm.Value;
             Editing.Thickness = (int)Weight.Value;
@@ -546,7 +581,8 @@ namespace External_Crosshair_Overlay
         {
             if (config == null || target == null) return;
             // A release after switching windows must still clear a held action.
-            if (GetForegroundWindow() != target.Handle) flags &= 0x2AA;
+            ForegroundChanged(GetForegroundWindow());
+            if (!focused) flags &= 0x2AA;
             bool before = state.Visible, alternate = state.AlternateActive;
             state.Buttons(flags);
             if (alternate != state.AlternateActive)
@@ -559,8 +595,9 @@ namespace External_Crosshair_Overlay
 
         void UpdateVisibility()
         {
-            overlay.Sight.Visibility = state.Visible ? Visibility.Visible : Visibility.Hidden;
-            overlay.Adjust.Visibility = adjusting && state.Visible ? Visibility.Visible : Visibility.Collapsed;
+            bool visible = state.Visible && (focused || !config.HideWhenUnfocused);
+            overlay.Sight.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+            overlay.Adjust.Visibility = adjusting && visible ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void OnKey(int key, bool down)
