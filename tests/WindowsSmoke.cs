@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -33,6 +34,98 @@ class WindowsSmoke
         var pixels = new int[3440 * 1440];
         image.CopyPixels(pixels, 3440 * 4, 0);
         return pixels;
+    }
+
+    // AC-036, AC-043: exercise the real editor against a private throwaway store.
+    static void Profiles(ECO_MainGUI main)
+    {
+        var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = new ConfigSaver(Path.Combine(root, "test.exe"), false);
+            store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7 });
+            store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9 });
+            main.GetType().GetField("store", fields).SetValue(main, store);
+            var prompt = main.GetType().GetField("askBeforeLeaving", fields);
+            var answer = MessageBoxResult.No;
+            int prompts = 0;
+            prompt.SetValue(main, new Func<MessageBoxResult>(() => { prompts++; return answer; }));
+            var list = (ComboBox)main.FindName("Targets");
+            var weight = (Slider)main.FindName("Weight");
+            var action = (Button)main.FindName("OpenTarget");
+            Click(main, "RefreshTargets");
+            if (list.Items.Groups == null || list.Items.Groups.Count == 0 ||
+                ((System.Windows.Data.CollectionViewGroup)list.Items.Groups[0]).ItemCount != 3)
+                throw new Exception("Missing default or saved game group");
+            list.SelectedIndex = 1;
+            if (action.Content.ToString() != "\uD3B8\uC9D1") throw new Exception("Expected edit action");
+            Click(main, "OpenTarget");
+            if (weight.Value != 7 || prompts != 1 || list.SelectedIndex != 1 ||
+                main.GetType().GetField("target", fields).GetValue(main) != null)
+                throw new Exception("Offline profile should not connect to a window");
+            weight.Value = 13;
+            Click(main, "RefreshTargets");
+            Click(main, "OpenTarget");
+            if (weight.Value != 13 || list.SelectedIndex != 1 || prompts != 1)
+                throw new Exception("Same game or refresh lost edits");
+            Console.WriteLine("PASS saved games first and offline editing without attachment");
+
+            // Simulate a second row for the same game using the test window's real HWND.
+            var view = (System.Windows.Data.ListCollectionView)list.ItemsSource;
+            var rows = (System.Collections.IList)view.SourceCollection;
+            var rowType = list.Items[1].GetType();
+            var live = Activator.CreateInstance(rowType, true);
+            rowType.GetProperty("Game").SetValue(live, "OFFLINE.EXE", null);
+            rowType.GetProperty("Title").SetValue(live, "Test window", null);
+            rowType.GetProperty("Id").SetValue(live, System.Diagnostics.Process.GetCurrentProcess().Id, null);
+            rowType.GetProperty("Handle").SetValue(live, new WindowInteropHelper(main).Handle, null);
+            rows.Add(live);
+            view.Refresh();
+            list.SelectedItem = live;
+            if (list.Items.Groups.Count != 2 || action.Content.ToString() != "\uC5F0\uACB0")
+                throw new Exception("Expected a second group for live windows");
+            Click(main, "OpenTarget");
+            var attached = main.GetType().GetField("target", fields);
+            if (attached.GetValue(main) != live || weight.Value != 13 || prompts != 1)
+                throw new Exception("Live connection replaced pending edits");
+            list.SelectedIndex = 1;
+            Click(main, "OpenTarget");
+            if (attached.GetValue(main) != null || weight.Value != 13 || prompts != 1)
+                throw new Exception("Offline transition replaced pending edits");
+            Console.WriteLine("PASS same EXE in both groups preserves edits across attach and detach");
+
+            answer = MessageBoxResult.Cancel;
+            list.SelectedIndex = 2;
+            Click(main, "OpenTarget");
+            if (list.SelectedIndex != 1 || weight.Value != 13 || prompts != 2)
+                throw new Exception("Cancel must restore current selection");
+            answer = MessageBoxResult.Yes;
+            var line = (ColorField)main.FindName("LineFill");
+            string color = line.Value;
+            line.Value = "#ZZ";
+            list.SelectedIndex = 2;
+            Click(main, "OpenTarget");
+            if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 3)
+                throw new Exception("Failed validation must prevent transition");
+            line.Value = color;
+            list.SelectedIndex = 2;
+            Click(main, "OpenTarget");
+            if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
+                store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
+                throw new Exception("Save must use the old key and then change profile");
+            weight.Value = 6;
+            answer = MessageBoxResult.Cancel;
+            main.Close();
+            if (!main.IsVisible || prompts != 5) throw new Exception("Close cancelled");
+            Click(main, "SaveProfile");
+            if (store.Load("Other.exe").Thickness != 6) throw new Exception("Manual save");
+            main.Close();
+            if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
+            Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [STAThread]
@@ -166,7 +259,7 @@ class WindowsSmoke
         if (Array.FindAll(pixels, x => x != 0).Length != 16 || pixels[center] != violet)
             throw new Exception("Dot alone");
         Console.WriteLine("PASS T shape, dot only and independent outlines");
-        main.Close();
+        Profiles(main);
         app.Shutdown();
     }
 }

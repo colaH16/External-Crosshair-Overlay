@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -25,6 +26,9 @@ namespace External_Crosshair_Overlay
             public string Game { get; set; }
             public IntPtr Handle { get; set; }
             public int Id { get; set; }
+            public bool Temporary { get; set; }
+            public bool IsWindow => Handle != IntPtr.Zero;
+            public string Group => IsWindow ? "실행 중인 창" : "저장된 게임";
             public bool Alive
             {
                 get
@@ -45,7 +49,16 @@ namespace External_Crosshair_Overlay
         InputState state = new InputState();
         bool loading = true, adjusting, plusDown, minusDown;
 
-        public ECO_MainGUI() { InitializeComponent(); }
+        string savedSnapshot;
+        Func<MessageBoxResult> askBeforeLeaving;
+
+        public ECO_MainGUI()
+        {
+            InitializeComponent();
+            askBeforeLeaving = () => MessageBox.Show(this,
+                Profile.Text + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
+                "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        }
 
         void OnLoad(object sender, RoutedEventArgs e)
         {
@@ -63,22 +76,52 @@ namespace External_Crosshair_Overlay
             }
             PathText.Text = store.FilePath;
             PathText.ToolTip = store.FilePath;
+            OverlayConfig initial;
+            try { initial = store.Load("Default"); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message, "설정 읽기 실패");
+                initial = new OverlayConfig();
+            }
+            LoadProfile(initial);
             Reload(null, null);
-            LoadProfile(null);
             tracker.Tick += (s, args) => Track();
             tracker.Start();
         }
 
         void OnClosingWindow(object sender, CancelEventArgs e)
         {
+            if (config != null && !CanLeaveProfile())
+            {
+                e.Cancel = true;
+                return;
+            }
             tracker.Stop();
             input?.Dispose();
             overlay.Close();
         }
 
+        bool CanLeaveProfile()
+        {
+            if (ColorsValid && savedSnapshot == ConfigSaver.Snapshot(config)) return true;
+            var answer = askBeforeLeaving();
+            return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && TrySave());
+        }
+
         void Reload(object sender, RoutedEventArgs e)
         {
-            var list = new List<Target> { new Target { Title = "기본 설정  ·  게임 연결 해제", Game = "Default" } };
+            Status.ToolTip = null;
+            var list = new List<Target> { new Target { Title = "기본 설정", Game = "Default" } };
+            try
+            {
+                foreach (var game in store.SavedGames())
+                    list.Add(new Target { Title = game, Game = game });
+            }
+            catch (Exception ex)
+            {
+                Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
+                Status.ToolTip = Status.Text;
+            }
             IntPtr mine = new WindowInteropHelper(this).Handle;
             foreach (var p in Process.GetProcesses())
             using (p)
@@ -88,44 +131,112 @@ namespace External_Crosshair_Overlay
                     var h = p.MainWindowHandle;
                     if (h == IntPtr.Zero || h == mine || string.IsNullOrWhiteSpace(p.MainWindowTitle)) continue;
                     list.Add(new Target { Id = p.Id, Handle = h, Game = p.ProcessName + ".exe",
-                        Title = p.ProcessName + ".exe  ·  " + p.MainWindowTitle });
+                        Title = p.ProcessName + ".exe  ·  " + p.MainWindowTitle + "  (" + p.Id + ")" });
                 }
                 catch (InvalidOperationException) { } // Exited while enumerating.
                 catch (Win32Exception) { }
             }
-            Targets.ItemsSource = list;
-            Targets.SelectedIndex = Math.Max(0, list.FindIndex(x => x.Handle == target?.Handle));
+            var view = new ListCollectionView(list);
+            view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Target.Group)));
+            Targets.ItemsSource = view;
+            SelectCurrent();
+        }
+
+        void SelectCurrent()
+        {
+            var view = (ListCollectionView)Targets.ItemsSource;
+            var rows = (List<Target>)view.SourceCollection;
+            bool changed = rows.RemoveAll(x => x.Temporary && (!SameGame(x.Game) || target != null)) > 0;
+            var current = rows.FirstOrDefault(x => target != null
+                ? x.Handle == target.Handle && x.Id == target.Id
+                : !x.IsWindow && SameGame(x.Game));
+            // A game can close before its first save. Keep that editor selectable until we leave it.
+            if (current == null && target == null)
+            {
+                current = new Target { Game = config.Game, Title = config.Game + "  ·  미저장", Temporary = true };
+                rows.Insert(1, current);
+                changed = true;
+            }
+            if (changed) view.Refresh();
+            Targets.SelectedItem = current;
+            TargetChanged(null, null);
+        }
+
+        bool SameGame(string game) => string.Equals(config.Game, game, StringComparison.OrdinalIgnoreCase);
+
+        void TargetChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var item = Targets.SelectedItem as Target;
+            OpenTarget.IsEnabled = item != null;
+            OpenTarget.Content = item != null && item.IsWindow ? "연결" : "편집";
         }
 
         void Attach(object sender, RoutedEventArgs e)
         {
             var item = Targets.SelectedItem as Target;
             if (item == null) return;
-            if (item.Handle != IntPtr.Zero && !item.Alive)
+            bool same = SameGame(item.Game);
+            if (same && target != null && item.Handle == target.Handle && item.Id == target.Id && item.Alive)
+                return;
+            if (item.IsWindow && !item.Alive)
             {
                 Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
+                SelectCurrent();
                 return;
             }
-            LoadProfile(item.Handle == IntPtr.Zero ? null : item);
+            if (!same && !CanLeaveProfile())
+            {
+                SelectCurrent();
+                return;
+            }
+            OverlayConfig next = config;
+            if (!same)
+            {
+                try { next = store.Load(item.Game, !item.IsWindow && item.Game != "Default"); }
+                catch (Exception ex)
+                {
+                    Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
+                    Status.ToolTip = Status.Text;
+                    SelectCurrent();
+                    return;
+                }
+            }
+            // The window may have closed during a save prompt.
+            if (item.IsWindow && !item.Alive)
+            {
+                Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
+                SelectCurrent();
+                return;
+            }
+            target = item.IsWindow ? item : null;
+            if (!same) LoadProfile(next);
+            else
+            {
+                SetConnection();
+                UpdateOffsets();
+                UpdateVisibility();
+                Track();
+            }
+            SelectCurrent();
         }
 
-        void LoadProfile(Target next)
+        void SetConnection()
         {
-            string name = next?.Game ?? "Default";
-            OverlayConfig value;
-            try { value = store.Load(name); }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message, "설정 읽기 실패");
-                value = new OverlayConfig { Game = name };
-            }
-            loading = true;
-            target = next;
-            config = value;
             adjusting = plusDown = minusDown = false;
-            state = new InputState();
+            state = new InputState { HideOnRightClick = config.HideOnRightClick };
             state.Buttons(RawInput.CurrentButtons());
-            Profile.Text = target?.Game ?? "기본 설정";
+            Profile.Text = config.Game == "Default" ? "기본 설정" :
+                config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
+            Status.Text = target != null ? "게임 창에 연결했습니다." :
+                config.Game == "Default" ? "새 게임은 기본 설정을 사용합니다." : "게임 실행 없이 설정을 편집합니다.";
+        }
+
+        void LoadProfile(OverlayConfig value)
+        {
+            loading = true;
+            config = value;
+            SetConnection();
+            string status = Status.Text;
             Mode.SelectedIndex = (int)value.Reach;
             Arm.Value = value.Length;
             Weight.Value = value.Thickness;
@@ -147,18 +258,23 @@ namespace External_Crosshair_Overlay
             DotFill.Value = value.DotColor;
             DotEdge.Value = value.DotOutlineColor;
             picture = null;
-            if (!string.IsNullOrWhiteSpace(value.Image) && !ReadImage(value.Image)) value.Image = "";
+            // A profile opened offline may point at an unmounted drive.
+            if (!string.IsNullOrWhiteSpace(value.Image)) ReadImage(value.Image);
             loading = false;
             Apply();
-            Status.Text = target == null ? "새 게임은 기본 설정을 사용합니다." : "게임별 설정을 사용합니다.";
+            savedSnapshot = ConfigSaver.Snapshot(config);
+            Status.Text = status;
         }
 
         void Track()
         {
             if (target != null && !target.Alive)
             {
+                var selected = Targets.SelectedItem as Target;
+                bool updateSelection = selected == null || (selected.Handle == target.Handle && selected.Id == target.Id);
                 target = null;
                 Profile.Text = config.Game + "  ·  연결 종료";
+                if (updateSelection) SelectCurrent();
                 adjusting = false;
                 Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
             }
@@ -219,22 +335,28 @@ namespace External_Crosshair_Overlay
                 : "색상을 #RRGGBB 형식으로 입력하세요.";
         }
 
-        void Save(object sender, RoutedEventArgs e)
+        void Save(object sender, RoutedEventArgs e) => TrySave();
+
+        bool TrySave()
         {
             if (!ColorsValid)
             {
                 Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
-                return;
+                return false;
             }
             try
             {
                 store.Save(config);
+                savedSnapshot = ConfigSaver.Snapshot(config);
                 Status.Text = "저장 완료  ·  " + config.Game;
+                Reload(null, null);
+                return true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message +
                     "\n쓰기 가능한 폴더로 옮기거나 --documents 옵션으로 실행하세요.", "저장 실패");
+                return false;
             }
         }
 

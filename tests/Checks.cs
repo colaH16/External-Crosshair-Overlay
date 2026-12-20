@@ -91,6 +91,8 @@ class Checks
         {
             var store = new ConfigSaver(Path.Combine(root, "My Overlay.exe"), false);
             Check(store.FilePath == Path.Combine(root, "My Overlay.conf"), "portable name");
+            // AC-043: only actual saved profiles, never a synthesized fallback.
+            Check(store.SavedGames().Length == 0, "new store has no saved games");
             var preset = store.Load("Default");
             preset.Opacity = .73;
             store.Save(preset);
@@ -122,6 +124,20 @@ class Checks
             Check(loaded.OutlineThickness == 3 && loaded.DotOutlineThickness == 0 &&
                 loaded.OutlineColor == "#AABBCC" && loaded.DotColor == "#000000" &&
                 loaded.DotOutlineColor == "#FFFFFF", "independent colors and outline sizes");
+            // AC-031, AC-043: edit one closed game without changing other profiles.
+            var second = store.Load("Another.exe");
+            second.Thickness = 11;
+            store.Save(second);
+            var closed = store.Load("tslgame.exe", true);
+            closed.Thickness = 18;
+            store.Save(closed);
+            Check(store.SavedGames().SequenceEqual(new[] { "Another.exe", "tslgame.exe" })
+                && store.Load("TslGame.exe", true).Thickness == 18
+                && store.Load("Another.exe").Thickness == 11 && store.Load("Default").Thickness == 2,
+                "sorted offline game edits preserve default and neighbors");
+            bool missing = false;
+            try { store.Load("deleted.exe", true); } catch (InvalidDataException) { missing = true; }
+            Check(missing, "stale selection cannot open a fallback as a saved game");
             Check(!File.ReadAllText(store.FilePath).Contains("<Outline>"), "no stale outline switch");
             File.WriteAllText(store.FilePath, "<ArrayOfOverlayConfig>" +
                 "<OverlayConfig Game='Default'><Outline>false</Outline><Color>#00ABCD</Color></OverlayConfig>" +
@@ -145,6 +161,10 @@ class Checks
             old.Normalize();
             Check(old.DotOutlineThickness == 12 && old.OutlineThickness == 0 && old.DotOutlineColor == "#000000",
                 "normalize out of range values");
+            File.WriteAllText(store.FilePath, "<ArrayOfOverlayConfig>" +
+                "<OverlayConfig Game='Default'/><OverlayConfig Game='a.exe'/>" +
+                "<OverlayConfig Game='A.EXE'/><OverlayConfig Game=' '/></ArrayOfOverlayConfig>");
+            Check(store.SavedGames().SequenceEqual(new[] { "a.exe" }), "ignore duplicates and blank keys");
             File.WriteAllText(store.FilePath, "broken");
             bool rejected = false;
             try { store.Save(preset); } catch (InvalidOperationException) { rejected = true; }

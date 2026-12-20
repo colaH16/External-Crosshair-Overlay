@@ -39,7 +39,7 @@
     </Window.Resources>
     <DockPanel Margin="18,14">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <Button DockPanel.Dock="Right" Content="설정 저장" Background="#5032AD" Foreground="White"
+            <Button DockPanel.Dock="Right" x:Name="SaveProfile" Content="설정 저장" Background="#5032AD" Foreground="White"
                     BorderThickness="0" Padding="22,9" Click="Save"/>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock x:Name="Status" FontWeight="SemiBold"/>
@@ -53,9 +53,23 @@
                     <TextBlock x:Name="Profile" TextAlignment="Right" Foreground="#5032AD" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <DockPanel Margin="0,0,0,12">
-                    <Button DockPanel.Dock="Right" Click="Attach" Content="연결"/>
-                    <Button DockPanel.Dock="Right" Click="Reload" Content="새로 고침"/>
-                    <ComboBox x:Name="Targets" DisplayMemberPath="Title" MaxDropDownHeight="280"/>
+                    <Button x:Name="OpenTarget" DockPanel.Dock="Right" Click="Attach" Content="편집" MinWidth="68"/>
+                    <Button x:Name="RefreshTargets" DockPanel.Dock="Right" Click="Reload" Content="새로 고침"/>
+                    <ComboBox x:Name="Targets" DisplayMemberPath="Title" MaxDropDownHeight="340"
+                              SelectionChanged="TargetChanged" IsSynchronizedWithCurrentItem="False"
+                              AutomationProperties.Name="저장된 게임 또는 실행 중인 창">
+                        <ComboBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#F3F1FA" Padding="8,5">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#5032AD"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ComboBox.GroupStyle>
+                    </ComboBox>
                 </DockPanel>
                 <Grid Height="114" Margin="0,0,0,10" ClipToBounds="True">
                     <Grid.Background>

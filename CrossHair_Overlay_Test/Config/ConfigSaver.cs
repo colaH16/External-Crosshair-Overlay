@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Xml;
 using System.Xml.Serialization;
 
@@ -31,11 +32,32 @@ namespace External_Crosshair_Overlay.Config
                 return (List<OverlayConfig>)Serializer.Deserialize(reader);
         }
 
-        public OverlayConfig Load(string game)
+        public string[] SavedGames()
+        {
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            return Read().Select(x => x?.Game)
+                .Where(name => !string.IsNullOrWhiteSpace(name) && !comparer.Equals(name, "Default"))
+                .Distinct(comparer).OrderBy(name => name, comparer).ToArray();
+        }
+
+        // Only snapshot at load/save and before leaving a profile, never on the input path.
+        internal static string Snapshot(OverlayConfig value)
+        {
+            using (var output = new StringWriter())
+            {
+                Serializer.Serialize(output, new List<OverlayConfig> { value });
+                return output.ToString();
+            }
+        }
+
+        public OverlayConfig Load(string game, bool requireSaved = false)
         {
             var profiles = Read();
-            var config = profiles.Find(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase))
-                ?? profiles.Find(x => x?.Game == "Default") ?? new OverlayConfig();
+            var config = profiles.Find(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase));
+            if (config == null && requireSaved)
+                throw new InvalidDataException("저장된 게임을 찾을 수 없습니다. 목록을 새로 고쳐 주세요.");
+            if (config == null)
+                config = profiles.Find(x => x?.Game == "Default") ?? new OverlayConfig();
             config.Game = game;
             config.Normalize();
             return config;
