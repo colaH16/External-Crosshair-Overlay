@@ -38,6 +38,15 @@ namespace External_Crosshair_Overlay
             InvalidateVisual();
         }
 
+        static Brush BrushFor(string hex) =>
+            new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+
+        static void Paint(DrawingContext dc, Box box, Brush brush, int border = 0)
+        {
+            dc.DrawRectangle(brush, null, new Rect(box.X - border, box.Y - border,
+                box.Width + border * 2, box.Height + border * 2));
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
@@ -56,13 +65,22 @@ namespace External_Crosshair_Overlay
             }
             else
             {
-                var fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(config.Color));
                 var parts = CrosshairLayout.Parts(config, w, h, cx, cy).ToArray();
-                if (config.Outline)
+                var fill = BrushFor(config.Color);
+                if (config.OutlineThickness > 0)
+                {
+                    var border = BrushFor(config.OutlineColor);
                     foreach (var b in parts)
-                        dc.DrawRectangle(Brushes.Black, null, new Rect(b.X - 1, b.Y - 1, b.Width + 2, b.Height + 2));
+                        if (!b.IsDot) Paint(dc, b, border, config.OutlineThickness);
+                }
+                // Fill all arms over their borders. Paint the dot last, even at zero gap.
                 foreach (var b in parts)
-                    dc.DrawRectangle(fill, null, new Rect(b.X, b.Y, b.Width, b.Height));
+                {
+                    if (!b.IsDot) { Paint(dc, b, fill); continue; }
+                    if (config.DotOutlineThickness > 0)
+                        Paint(dc, b, BrushFor(config.DotOutlineColor), config.DotOutlineThickness);
+                    Paint(dc, b, BrushFor(config.DotColor));
+                }
             }
             dc.Pop();
         }

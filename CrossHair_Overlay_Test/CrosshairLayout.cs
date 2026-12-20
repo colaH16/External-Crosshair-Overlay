@@ -8,7 +8,11 @@ namespace External_Crosshair_Overlay
     public struct Box
     {
         public readonly int X, Y, Width, Height;
-        public Box(int x, int y, int w, int h) { X = x; Y = y; Width = w; Height = h; }
+        public readonly bool IsDot;
+        public Box(int x, int y, int w, int h, bool isDot = false)
+        {
+            X = x; Y = y; Width = w; Height = h; IsDot = isDot;
+        }
     }
 
     public static class CrosshairLayout
@@ -28,7 +32,7 @@ namespace External_Crosshair_Overlay
             if (r > 0) yield return new Box(right, y, r, t);
             if (u > 0) yield return new Box(x, top - u, t, u);
             if (d > 0) yield return new Box(x, bottom, t, d);
-            if (dot > 0) yield return new Box(cx - dot / 2, cy - dot / 2, dot, dot);
+            if (dot > 0) yield return new Box(cx - dot / 2, cy - dot / 2, dot, dot, isDot: true);
         }
     }
 

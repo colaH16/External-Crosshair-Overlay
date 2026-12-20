@@ -66,6 +66,11 @@ class Checks
             Check(pubg.Opacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
             pubg.Color = "#1234EF";
             pubg.Thickness = 9;
+            pubg.OutlineThickness = 3;
+            pubg.DotOutlineThickness = 0;
+            pubg.OutlineColor = "#AABBCC";
+            pubg.DotColor = "#000000";
+            pubg.DotOutlineColor = "#FFFFFF";
             pubg.DotSize = 0;
             pubg.Reach = Reach.Game;
             pubg.OffsetY = -13;
@@ -74,6 +79,28 @@ class Checks
             Check(loaded.Thickness == 9 && loaded.Reach == Reach.Game && loaded.Color == "#1234EF"
                 && loaded.DotSize == 0 && loaded.OffsetY == -13, "round trip");
             Check(store.Load("other.exe").Thickness == 2, "separate game profiles");
+            Check(loaded.OutlineThickness == 3 && loaded.DotOutlineThickness == 0 &&
+                loaded.OutlineColor == "#AABBCC" && loaded.DotColor == "#000000" &&
+                loaded.DotOutlineColor == "#FFFFFF", "independent colors and outline sizes");
+            Check(!File.ReadAllText(store.FilePath).Contains("<Outline>"), "no stale outline switch");
+            File.WriteAllText(store.FilePath, "<ArrayOfOverlayConfig>" +
+                "<OverlayConfig Game='Default'><Outline>false</Outline><Color>#00ABCD</Color></OverlayConfig>" +
+                "<OverlayConfig Game='Other.exe'><Outline>true</Outline><Color>#AA0099</Color></OverlayConfig>" +
+                "</ArrayOfOverlayConfig>");
+            var old = store.Load("Default");
+            Check(old.DotColor == "#00ABCD" && old.OutlineThickness == 0 && old.DotOutlineThickness == 0,
+                "legacy outlines off");
+            old.DotColor = "#000000";
+            store.Save(old);
+            var other = store.Load("Other.exe");
+            Check(other.DotColor == "#AA0099" && other.DotOutlineThickness == 1 && other.OutlineThickness == 1 &&
+                other.OutlineColor == "#000000" && other.DotOutlineColor == "#000000", "legacy outlines on");
+            old.DotOutlineThickness = 1000;
+            old.OutlineThickness = -4;
+            old.DotOutlineColor = "invalid";
+            old.Normalize();
+            Check(old.DotOutlineThickness == 12 && old.OutlineThickness == 0 && old.DotOutlineColor == "#000000",
+                "normalize out of range values");
             File.WriteAllText(store.FilePath, "broken");
             bool rejected = false;
             try { store.Save(preset); } catch (InvalidOperationException) { rejected = true; }

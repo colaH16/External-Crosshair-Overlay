@@ -37,14 +37,6 @@ namespace External_Crosshair_Overlay
 
         readonly OverlayCrosshair overlay = new OverlayCrosshair();
         readonly DispatcherTimer tracker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        readonly Dictionary<string, string> palette = new Dictionary<string, string> {
-            { "바이올렛", "#C020FF" }, { "마젠타", "#FF00B8" }, { "시안", "#00DEFF" },
-            { "화이트", "#FFFFFF" }, { "블랙", "#000000" }, { "레드", "#FF0000" },
-            { "블루", "#0000FF" }, { "아쿠아", "#00FFFF" }, { "연보라", "#EE82EE" },
-            { "브라운", "#A52A2A" }, { "슬레이트", "#708090" }, { "초콜릿", "#D2691E" },
-            { "크림슨", "#DC143C" }, { "연두", "#90EE90" }, { "적갈색", "#800000" },
-            { "옐로 그린", "#9ACD32" }
-        };
         ConfigSaver store;
         OverlayConfig config;
         BitmapSource picture;
@@ -71,7 +63,6 @@ namespace External_Crosshair_Overlay
             }
             PathText.Text = store.FilePath;
             PathText.ToolTip = store.FilePath;
-            Colors.ItemsSource = palette;
             Reload(null, null);
             LoadProfile(null);
             tracker.Tick += (s, args) => Track();
@@ -142,9 +133,12 @@ namespace External_Crosshair_Overlay
             Dot.Value = value.DotSize;
             Alpha.Value = value.Opacity * 100;
             Scale.Value = value.ImageScale * 100;
-            Outline.IsChecked = value.Outline;
-            Hex.Text = value.Color;
-            SelectMatchingColor();
+            LineBorder.Value = value.OutlineThickness;
+            DotBorder.Value = value.DotOutlineThickness;
+            LineFill.Value = value.Color;
+            LineEdge.Value = value.OutlineColor;
+            DotFill.Value = value.DotColor;
+            DotEdge.Value = value.DotOutlineColor;
             picture = null;
             if (!string.IsNullOrWhiteSpace(value.Image) && !ReadImage(value.Image)) value.Image = "";
             loading = false;
@@ -167,24 +161,16 @@ namespace External_Crosshair_Overlay
         void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
         void Changed(object sender, RoutedEventArgs e) => Apply();
 
-        void ChooseColor(object sender, SelectionChangedEventArgs e)
+        void MatchLine(object sender, RoutedEventArgs e) => LineEdge.Value = LineFill.Value;
+        void MatchDot(object sender, RoutedEventArgs e) => DotEdge.Value = DotFill.Value;
+
+        void CopyLineColors(object sender, RoutedEventArgs e)
         {
-            if (loading || Colors.SelectedIndex < 0) return;
-            Hex.Text = ((KeyValuePair<string, string>)Colors.SelectedItem).Value;
+            DotFill.Value = LineFill.Value;
+            DotEdge.Value = LineEdge.Value;
         }
 
-        void SelectMatchingColor()
-        {
-            Colors.SelectedIndex = palette.Values.ToList().FindIndex(
-                value => string.Equals(value, Hex.Text, StringComparison.OrdinalIgnoreCase));
-        }
-
-        void HexChanged(object sender, TextChangedEventArgs e)
-        {
-            if (loading) return;
-            SelectMatchingColor();
-            Apply();
-        }
+        bool ColorsValid => LineFill.Valid && LineEdge.Valid && DotFill.Valid && DotEdge.Valid;
 
         void Apply()
         {
@@ -194,10 +180,17 @@ namespace External_Crosshair_Overlay
             config.Thickness = (int)Weight.Value;
             config.Gap = (int)Gap.Value;
             config.DotSize = (int)Dot.Value;
-            config.Outline = Outline.IsChecked == true;
+            config.OutlineThickness = (int)LineBorder.Value;
+            config.DotOutlineThickness = (int)DotBorder.Value;
+            if (LineFill.Valid) config.Color = LineFill.Value;
+            if (LineEdge.Valid) config.OutlineColor = LineEdge.Value;
+            if (DotFill.Valid) config.DotColor = DotFill.Value;
+            if (DotEdge.Valid) config.DotOutlineColor = DotEdge.Value;
+            MatchLineButton.IsEnabled = LineFill.Valid;
+            MatchDotButton.IsEnabled = DotFill.Valid;
+            CopyButton.IsEnabled = LineFill.Valid && LineEdge.Valid;
             config.Opacity = Alpha.Value / 100;
             config.ImageScale = Scale.Value / 100;
-            if (OverlayConfig.ValidColor(Hex.Text)) config.Color = Hex.Text;
             Arm.IsEnabled = config.Reach == Reach.Fixed;
             Lines.IsEnabled = picture == null;
             ScalePanel.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
@@ -207,12 +200,13 @@ namespace External_Crosshair_Overlay
             UpdateOffsets();
             UpdateVisibility();
             Track();
-            Status.Text = "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다.";
+            Status.Text = ColorsValid ? "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다."
+                : "색상을 #RRGGBB 형식으로 입력하세요.";
         }
 
         void Save(object sender, RoutedEventArgs e)
         {
-            if (!OverlayConfig.ValidColor(Hex.Text))
+            if (!ColorsValid)
             {
                 Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
                 return;
