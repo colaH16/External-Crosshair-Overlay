@@ -225,7 +225,7 @@ namespace External_Crosshair_Overlay
             if (profile == null || profile.Windows.Count == 0) return;
             if (profile.Windows.Count == 1)
             {
-                Open(profile.Windows[0]);
+                Open(profile.Windows[0], true);
                 return;
             }
             // No implicit first choice. Closing the menu has no effect on the editor.
@@ -234,7 +234,7 @@ namespace External_Crosshair_Overlay
             foreach (var candidate in profile.Windows)
             {
                 var entry = new MenuItem { Header = new TextBlock { Text = candidate.Title } };
-                entry.Click += (s, args) => Open(candidate);
+                entry.Click += (s, args) => Open(candidate, true);
                 menu.Items.Add(entry);
             }
             menu.IsOpen = true;
@@ -242,7 +242,7 @@ namespace External_Crosshair_Overlay
 
         void Attach(object sender, RoutedEventArgs e) => Open(Targets.SelectedItem as Target);
 
-        void Open(Target item)
+        void Open(Target item, bool saved = false)
         {
             if (item == null) return;
             bool same = SameGame(item.Game);
@@ -262,7 +262,7 @@ namespace External_Crosshair_Overlay
             OverlayConfig next = config;
             if (!same)
             {
-                try { next = store.Load(item.Game, !item.IsWindow && item.Game != "Default"); }
+                try { next = store.Load(item.Game, saved || !item.IsWindow && item.Game != "Default"); }
                 catch (Exception ex)
                 {
                     Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
