@@ -55,6 +55,7 @@ namespace External_Crosshair_Overlay
         OverlayConfig config;
         readonly BitmapSource[] pictures = new BitmapSource[2];
         bool editingAlternate;
+        bool updatingTargets;
         SightStyle Editing => config.Style(editingAlternate);
         BitmapSource picture
         {
@@ -187,7 +188,10 @@ namespace External_Crosshair_Overlay
             }
             var view = new ListCollectionView(list);
             view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Target.Group)));
-            Targets.ItemsSource = view;
+            // Rebuilding the list after save is not a request to open a profile.
+            updatingTargets = true;
+            try { Targets.ItemsSource = view; }
+            finally { updatingTargets = false; }
             SelectCurrent();
         }
 
@@ -206,20 +210,45 @@ namespace External_Crosshair_Overlay
                 rows.Insert(1, current);
                 changed = true;
             }
-            if (changed) view.Refresh();
-            Targets.SelectedItem = current;
-            TargetChanged(null, null);
+            updatingTargets = true;
+            try
+            {
+                if (changed) view.Refresh();
+                Targets.SelectedItem = current;
+            }
+            finally { updatingTargets = false; }
+            UpdateTargetActions();
         }
 
         bool SameGame(string game) => string.Equals(config.Game, game, StringComparison.OrdinalIgnoreCase);
 
         void TargetChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (updatingTargets || config == null) return;
             var item = Targets.SelectedItem as Target;
+            if (item != null && !item.IsWindow && !SameGame(item.Game))
+            {
+                // Open handles Save/Discard/Cancel and restores the selection on failure.
+                Open(item);
+                return;
+            }
+            UpdateTargetActions();
+        }
+
+        void UpdateTargetActions()
+        {
+            var item = Targets.SelectedItem as Target;
+            // An unregistered window needs an explicit connection before it can be edited.
+            bool pending = item != null && item.IsWindow && !item.Matches(target);
+            Pages.IsEnabled = SaveProfile.IsEnabled = !pending;
+            SaveProfile.ToolTip = pending ? "먼저 선택한 창에 연결하세요." : SaveLabel.Text;
             ConnectSaved.Visibility = item != null && item.Windows.Count != 0
                 ? Visibility.Visible : Visibility.Collapsed;
-            OpenTarget.IsEnabled = item != null;
-            OpenTarget.Content = item != null && item.IsWindow ? "연결" : "편집";
+            bool window = item != null && item.IsWindow;
+            OpenTarget.IsEnabled = item != null && (window || target != null);
+            OpenTarget.Content = window ? "연결" : target == null ? "편집 중" : "편집";
+            OpenTarget.ToolTip = window ? "이 창에 연결해 설정을 편집합니다." :
+                target == null ? "선택한 설정을 편집 중입니다." : "연결을 해제하고 편집만 합니다.";
         }
 
         void ConnectProfile(object sender, RoutedEventArgs e)
@@ -300,6 +329,7 @@ namespace External_Crosshair_Overlay
             state = new InputState(config);
             SetTestMode(false);
             ResetInput();
+            SaveLabel.Text = (config.Game == "Default" ? "기본 설정" : config.Game) + " 저장";
             Profile.Text = config.Game == "Default" ? "기본 설정" :
                 config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
             Status.Text = target != null ? "게임 창에 연결했습니다." :
@@ -550,7 +580,10 @@ namespace External_Crosshair_Overlay
                 : "색상을 #RRGGBB 형식으로 입력하세요.";
         }
 
-        void Save(object sender, RoutedEventArgs e) => TrySave();
+        void Save(object sender, RoutedEventArgs e)
+        {
+            if (SaveProfile.IsEnabled) TrySave();
+        }
 
         bool TrySave()
         {

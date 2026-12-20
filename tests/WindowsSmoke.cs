@@ -61,8 +61,10 @@ class WindowsSmoke
                 ((System.Windows.Data.CollectionViewGroup)list.Items.Groups[0]).ItemCount != 3)
                 throw new Exception("Missing default or saved game group");
             list.SelectedIndex = 1;
-            if (action.Content.ToString() != "\uD3B8\uC9D1") throw new Exception("Expected edit action");
-            Click(main, "OpenTarget");
+            var saveLabel = (TextBlock)main.FindName("SaveLabel");
+            var profileTitle = (TextBlock)main.FindName("Profile");
+            if (action.IsEnabled || !saveLabel.Text.Contains("Offline.exe") || !profileTitle.Text.Contains("Offline.exe"))
+                throw new Exception("Saved profile must open on selection");
             if (weight.Value != 7 || prompts != 1 || list.SelectedIndex != 1 ||
                 main.GetType().GetField("target", fields).GetValue(main) != null)
                 throw new Exception("Offline profile should not connect to a window");
@@ -77,7 +79,6 @@ class WindowsSmoke
             Console.WriteLine("PASS linked profile reopens and restores hidden pair");
             weight.Value = 13;
             Click(main, "RefreshTargets");
-            Click(main, "OpenTarget");
             if (weight.Value != 13 || list.SelectedIndex != 1 || prompts != 1)
                 throw new Exception("Same game or refresh lost edits");
             Console.WriteLine("PASS saved games first and offline editing without attachment");
@@ -103,16 +104,20 @@ class WindowsSmoke
             main.GetType().GetMethod("BindTargets", fields).Invoke(main, new object[] { rows, windows });
             if (list.Items.Count != 4 || list.Items.Groups.Count != 2 || list.Items[3] != other)
                 throw new Exception("Duplicate saved row or missing unregistered window");
-            list.SelectedIndex = 0;
+            list.SelectedItem = other;
+            if (((Button)main.FindName("SaveProfile")).IsEnabled || ((TabControl)main.FindName("Pages")).IsEnabled)
+                throw new Exception("Unconnected candidate must not edit the wrong profile");
             list.SelectedItem = profile;
-            if (connect.Visibility != Visibility.Visible || action.Content.ToString() != "\uD3B8\uC9D1" ||
+            if (!((Button)main.FindName("SaveProfile")).IsEnabled || !((TabControl)main.FindName("Pages")).IsEnabled)
+                throw new Exception("Saved editor not restored");
+            if (connect.Visibility != Visibility.Visible || action.IsEnabled ||
                 !rowType.GetProperty("Title").GetValue(profile, null).ToString().Contains("\uC2E4\uD589 \uC911"))
                 throw new Exception("Expected both actions on a single saved row");
             Click(main, "ConnectSaved");
             var attached = main.GetType().GetField("target", fields);
             if (attached.GetValue(main) != live || weight.Value != 13 || prompts != 1)
                 throw new Exception("Live connection replaced pending edits");
-            list.SelectedIndex = 1;
+            if (!action.IsEnabled) throw new Exception("Cannot disconnect for editing");
             Click(main, "OpenTarget");
             if (attached.GetValue(main) != null || weight.Value != 13 || prompts != 1)
                 throw new Exception("Offline transition replaced pending edits");
@@ -120,7 +125,6 @@ class WindowsSmoke
 
             answer = MessageBoxResult.Cancel;
             list.SelectedIndex = 2;
-            Click(main, "OpenTarget");
             if (list.SelectedIndex != 1 || weight.Value != 13 || prompts != 2)
                 throw new Exception("Cancel must restore current selection");
             answer = MessageBoxResult.Yes;
@@ -128,12 +132,10 @@ class WindowsSmoke
             string color = line.Value;
             line.Value = "#ZZ";
             list.SelectedIndex = 2;
-            Click(main, "OpenTarget");
             if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 3)
                 throw new Exception("Failed validation must prevent transition");
             line.Value = color;
             list.SelectedIndex = 2;
-            Click(main, "OpenTarget");
             if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
                 store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
                 throw new Exception("Save must use the old key and then change profile");
@@ -143,6 +145,23 @@ class WindowsSmoke
             if (!main.IsVisible || prompts != 5) throw new Exception("Close cancelled");
             Click(main, "SaveProfile");
             if (store.Load("Other.exe").Thickness != 6) throw new Exception("Manual save");
+            list.SelectedIndex = 0;
+            if (weight.Value != 2 || saveLabel.Text.Contains("Other.exe"))
+                throw new Exception("Default must open on selection");
+            list.SelectedIndex = 2;
+            var alt = (CheckBox)main.FindName("EnableAlternate");
+            var editor = (ComboBox)main.FindName("EditorChoice");
+            alt.IsChecked = true;
+            weight.Value = 17;
+            Click(main, "SaveProfile");
+            Idle();
+            var saved = store.Load("Other.exe", true);
+            if (list.SelectedIndex != 2 || editor.SelectedIndex != 1 || weight.Value != 17 ||
+                !saveLabel.Text.Contains("Other.exe") || !profileTitle.Text.Contains("Other.exe") ||
+                saved.Thickness != 6 || saved.Alternate.Thickness != 17 ||
+                store.Load("Default").Thickness != 2 || store.Load("Offline.exe").Thickness != 13)
+                throw new Exception("Save reset profile or changed unrelated values");
+            Console.WriteLine("PASS select saved profile directly, save alternate and protect defaults");
             main.Close();
             if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
