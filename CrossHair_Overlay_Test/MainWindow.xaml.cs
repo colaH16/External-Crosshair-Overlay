@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -55,6 +56,13 @@ namespace External_Crosshair_Overlay
         public ECO_MainGUI()
         {
             InitializeComponent();
+            // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
+            var assembly = typeof(ECO_MainGUI).Assembly;
+            var version = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+            var build = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "OverlayBuild")?.Value;
+            var label = string.IsNullOrEmpty(build) || build == "local" ? "로컬 빌드" : "빌드 #" + build;
+            Title += $"  v{version} · {label}";
             askBeforeLeaving = () => MessageBox.Show(this,
                 Profile.Text + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
                 "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);

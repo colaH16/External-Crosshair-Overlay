@@ -190,4 +190,22 @@
     <Resource Include="crosshair_sample.png" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- Embed the run in the portable EXE without changing its existing version policy. -->
+  <Target Name="WriteOverlayBuildInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <OverlayBuildId>local</OverlayBuildId>
+      <OverlayBuildId Condition="'$(GITHUB_ACTIONS)' == 'true' and '$(GITHUB_RUN_NUMBER)' != '' and '$(GITHUB_RUN_ATTEMPT)' != '' and '$(GITHUB_SHA)' != ''">$(GITHUB_RUN_NUMBER).$(GITHUB_RUN_ATTEMPT) · $(GITHUB_SHA.Substring(0, 7))</OverlayBuildId>
+    </PropertyGroup>
+    <ItemGroup>
+      <OverlayAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>OverlayBuild</_Parameter1>
+        <_Parameter2>$(OverlayBuildId)</_Parameter2>
+      </OverlayAttribute>
+    </ItemGroup>
+    <WriteCodeFragment Language="C#" AssemblyAttributes="@(OverlayAttribute)"
+                       OutputFile="$(IntermediateOutputPath)OverlayBuild.g.cs">
+      <Output TaskParameter="OutputFile" ItemName="Compile" />
+      <Output TaskParameter="OutputFile" ItemName="FileWrites" />
+    </WriteCodeFragment>
+  </Target>
 </Project>

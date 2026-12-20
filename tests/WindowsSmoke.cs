@@ -148,6 +148,20 @@ class WindowsSmoke
         var path = (TextBlock)main.FindName("PathText");
         if (!main.IsVisible || !path.Text.EndsWith(".conf")) throw new Exception("Startup or raw input failed");
         Console.WriteLine("PASS WPF startup and raw input registration");
+        // AC-044: compare the EXE resource and actual CI run against the title.
+        string file = typeof(ECO_MainGUI).Assembly.Location;
+        string version = System.Diagnostics.FileVersionInfo.GetVersionInfo(file).FileVersion;
+        string expected = "\uB85C\uCEEC \uBE4C\uB4DC";
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+        {
+            expected = "\uBE4C\uB4DC #" + Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER")
+                + "." + Environment.GetEnvironmentVariable("GITHUB_RUN_ATTEMPT") + " \u00b7 "
+                + Environment.GetEnvironmentVariable("GITHUB_SHA").Substring(0, 7);
+        }
+        if (String.IsNullOrEmpty(version) || !main.Title.EndsWith("v" + version + " \u00b7 " + expected, StringComparison.Ordinal))
+            throw new Exception("Incorrect window title: " + main.Title);
+        Console.WriteLine("PASS launch version and build identity: " + main.Title);
+
         var mode = (ComboBox)main.FindName("Mode");
         var arm = (Slider)main.FindName("Arm");
         mode.SelectedIndex = 0;

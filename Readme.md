@@ -2,6 +2,10 @@
 
 Windows x64용 WPF 크로스헤어입니다. [gmastergreatee의 원본](https://github.com/gmastergreatee/ExternalCrosshairOverlay)을 기반으로 한 colaH16 포크입니다. .NET Framework 4.8 이상이 필요합니다.
 
+## 빌드 확인
+
+설정 창 제목에 EXE 버전과 빌드 정보가 표시됩니다. 예를 들어 `v1.0.2.0 · 빌드 #11.1 · a1b2c3d`는 파일 버전 1.0.2.0, GitHub Actions 실행 11번의 첫 번째 시도, 커밋 앞 7자리를 뜻합니다. 직접 빌드하면 `로컬 빌드`로 표시됩니다.
+
 ## 시작하기
 
 1. 압축을 쓰기 가능한 폴더에 풀고 `ExternalCrosshairOverlay.exe`를 실행합니다.
