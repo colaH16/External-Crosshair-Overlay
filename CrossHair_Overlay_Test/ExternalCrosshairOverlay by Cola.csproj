@@ -138,6 +138,8 @@
     </Compile>
     <Compile Include="Config\ConfigSaver.cs" />
     <Compile Include="CrosshairLayout.cs" />
+    <Compile Include="Config\InputState.cs" />
+    <Compile Include="InputEditor.cs" />
     <Compile Include="Config\OverlayConfig.cs" />
     <Compile Include="RawInput.cs" />
     <Compile Include="Reticle.cs" />

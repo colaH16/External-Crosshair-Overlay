@@ -64,6 +64,8 @@ namespace External_Crosshair_Overlay
         }
 
         public static int CurrentButtons() =>
+            (GetAsyncKeyState(1) < 0 ? 1 : 2) |
+            (GetAsyncKeyState(4) < 0 ? 16 : 32) |
             (GetAsyncKeyState(2) < 0 ? 4 : 8) |
             (GetAsyncKeyState(5) < 0 ? 64 : 128) |
             (GetAsyncKeyState(6) < 0 ? 256 : 512);
@@ -75,7 +77,7 @@ namespace External_Crosshair_Overlay
             Packet p;
             if (GetRawInputData(lParam, 0x10000003, out p, ref size, HeaderSize) == size && size <= PacketSize)
             {
-                if (p.Header.Type == 0 && (p.Data.Buttons & 0x03CC) != 0) mouse(p.Data.Buttons);
+                if (p.Header.Type == 0 && (p.Data.Buttons & 0x03FF) != 0) mouse(p.Data.Buttons);
                 if (p.Header.Type == 1) key(p.Data.Key, (p.Data.KeyFlags & 1) == 0);
             }
             return IntPtr.Zero; // Leave WM_INPUT cleanup to DefWindowProc.

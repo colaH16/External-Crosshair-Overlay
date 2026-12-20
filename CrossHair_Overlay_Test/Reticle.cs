@@ -9,7 +9,8 @@ namespace External_Crosshair_Overlay
 {
     public sealed class Reticle : FrameworkElement
     {
-        OverlayConfig config;
+        SightStyle config;
+        OverlayConfig placement;
         BitmapSource image;
         int centerX, centerY;
         bool preview;
@@ -21,9 +22,10 @@ namespace External_Crosshair_Overlay
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
         }
 
-        public void Apply(OverlayConfig value, BitmapSource picture, bool isPreview = false)
+        public void Apply(SightStyle value, BitmapSource picture, bool isPreview = false, OverlayConfig profile = null)
         {
             config = value;
+            placement = profile ?? value as OverlayConfig;
             image = picture;
             preview = isPreview;
             Opacity = config.Opacity;
@@ -54,8 +56,8 @@ namespace External_Crosshair_Overlay
             var dpi = VisualTreeHelper.GetDpi(this);
             int w = (int)Math.Round(ActualWidth * dpi.DpiScaleX);
             int h = (int)Math.Round(ActualHeight * dpi.DpiScaleY);
-            int cx = preview ? w / 2 : centerX + config.OffsetX;
-            int cy = preview ? h / 2 : centerY + config.OffsetY;
+            int cx = preview ? w / 2 : centerX + (placement?.OffsetX ?? 0);
+            int cy = preview ? h / 2 : centerY + (placement?.OffsetY ?? 0);
             dc.PushTransform(new ScaleTransform(1 / dpi.DpiScaleX, 1 / dpi.DpiScaleY));
             if (image != null)
             {

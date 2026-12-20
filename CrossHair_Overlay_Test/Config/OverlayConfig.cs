@@ -6,9 +6,8 @@ namespace External_Crosshair_Overlay.Config
 {
     public enum Reach { Fixed, Game, Monitor }
 
-    public class OverlayConfig
+    public class SightStyle
     {
-        [XmlAttribute] public string Game { get; set; } = "Default";
         public Reach Reach { get; set; } = Reach.Monitor;
         public int Thickness { get; set; } = 2;
         public int Length { get; set; } = 24;
@@ -42,19 +41,47 @@ namespace External_Crosshair_Overlay.Config
         public bool LinkDotColors { get; set; }
         [XmlIgnore] public string EffectiveDotColor => LinkDotColors ? Color : DotColor;
         [XmlIgnore] public string EffectiveDotOutlineColor => LinkDotColors ? OutlineColor : DotOutlineColor;
-        public bool HideOnRightClick { get; set; } = true;
         public double Opacity { get; set; } = 0.85;
         public string Image { get; set; } = "";
         public double ImageScale { get; set; } = 1;
-        public int OffsetX { get; set; }
-        public int OffsetY { get; set; }
+        public SightStyle Copy()
+        {
+            var copy = new SightStyle();
+            copy.CopyFrom(this);
+            return copy;
+        }
+
+        public void CopyFrom(SightStyle source)
+        {
+            Reach = source.Reach;
+            Thickness = source.Thickness;
+            Length = source.Length;
+            Gap = source.Gap;
+            DotSize = source.DotSize;
+            ShowLeftArm = source.ShowLeftArm;
+            ShowRightArm = source.ShowRightArm;
+            ShowTopArm = source.ShowTopArm;
+            ShowBottomArm = source.ShowBottomArm;
+            ShowLineOutline = source.ShowLineOutline;
+            ShowDotOutline = source.ShowDotOutline;
+            OutlineThickness = source.OutlineThickness;
+            DotOutlineThickness = source.DotOutlineThickness;
+            OutlineColor = source.OutlineColor;
+            DotOutlineColor = source.DotOutlineColor;
+            DotColor = source.DotColor;
+            Color = source.Color;
+            LinkDotColors = source.LinkDotColors;
+            Opacity = source.Opacity;
+            Image = source.Image;
+            ImageScale = source.ImageScale;
+        }
 
         public static bool ValidColor(string color) =>
             color != null && Regex.IsMatch(color, @"\A#[0-9A-Fa-f]{6}\z");
 
         public static int LimitOffset(int n) => Math.Max(-16384, Math.Min(16384, n));
 
-        public void Normalize()
+        public virtual void Normalize()
         {
             Thickness = Math.Max(1, Math.Min(24, Thickness));
             Length = Math.Max(1, Math.Min(4096, Length));
@@ -69,6 +96,84 @@ namespace External_Crosshair_Overlay.Config
             DotOutlineThickness = Math.Max(0, Math.Min(MaxOutline, DotOutlineThickness));
             Opacity = double.IsNaN(Opacity) ? 0.85 : Math.Max(0, Math.Min(1, Opacity));
             ImageScale = double.IsNaN(ImageScale) ? 1 : Math.Max(0.01, Math.Min(5, ImageScale));
+        }
+    }
+
+    // Keep the primary style at the XML root for profiles written before dual presets.
+    public class OverlayConfig : SightStyle
+    {
+        [XmlAttribute] public string Game { get; set; } = "Default";
+        public int OffsetX { get; set; }
+        public int OffsetY { get; set; }
+        // A saved action wins over the legacy flag in either XML element order.
+        InputAction? rightAction;
+        bool legacyRight = true;
+        [XmlElement("HideOnRightClick")]
+        public bool LegacyRight
+        {
+            get => HideOnRightClick;
+            set => legacyRight = value;
+        }
+        [XmlIgnore] public bool HideOnRightClick
+        {
+            get => RightAction == InputAction.HoldHide;
+            set => RightAction = value ? InputAction.HoldHide : InputAction.None;
+        }
+        public InputAction LeftAction { get; set; }
+        public InputAction RightAction
+        {
+            get => rightAction ?? (legacyRight ? InputAction.HoldHide : InputAction.None);
+            set => rightAction = value;
+        }
+        public InputAction MiddleAction { get; set; }
+        public InputAction X1Action { get; set; } = InputAction.HoldHide;
+        public InputAction X2Action { get; set; } = InputAction.HoldHide;
+
+        public InputAction MouseAction(int index)
+        {
+            switch (index)
+            {
+                case 0: return LeftAction;
+                case 1: return RightAction;
+                case 2: return MiddleAction;
+                case 3: return X1Action;
+                case 4: return X2Action;
+                default: throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+
+        public void SetMouseAction(int index, InputAction action)
+        {
+            switch (index)
+            {
+                case 0: LeftAction = action; break;
+                case 1: RightAction = action; break;
+                case 2: MiddleAction = action; break;
+                case 3: X1Action = action; break;
+                case 4: X2Action = action; break;
+                default: throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+        public Shortcut[] Shortcuts { get; set; } = Shortcut.Defaults();
+        public bool UseAlternate { get; set; }
+        public SightStyle Alternate { get; set; }
+
+        public void EnableAlternate()
+        {
+            if (Alternate == null) Alternate = Copy();
+            UseAlternate = true;
+        }
+
+        public SightStyle Style(bool alternate)
+        {
+            return alternate && UseAlternate && Alternate != null ? Alternate : this;
+        }
+
+        public override void Normalize()
+        {
+            base.Normalize();
+            if (UseAlternate) EnableAlternate();
+            Alternate?.Normalize();
             OffsetX = LimitOffset(OffsetX);
             OffsetY = LimitOffset(OffsetY);
         }

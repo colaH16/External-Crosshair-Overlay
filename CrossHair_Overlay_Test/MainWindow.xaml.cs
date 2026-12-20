@@ -44,7 +44,14 @@ namespace External_Crosshair_Overlay
         readonly DispatcherTimer tracker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         ConfigSaver store;
         OverlayConfig config;
-        BitmapSource picture;
+        readonly BitmapSource[] pictures = new BitmapSource[2];
+        bool editingAlternate;
+        SightStyle Editing => config.Style(editingAlternate);
+        BitmapSource picture
+        {
+            get => pictures[editingAlternate ? 1 : 0];
+            set => pictures[editingAlternate ? 1 : 0] = value;
+        }
         RawInput input;
         Target target;
         InputState state = new InputState();
@@ -56,6 +63,7 @@ namespace External_Crosshair_Overlay
         public ECO_MainGUI()
         {
             InitializeComponent();
+            CreateMouseRows();
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
             var assembly = typeof(ECO_MainGUI).Assembly;
             var version = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
@@ -221,6 +229,7 @@ namespace External_Crosshair_Overlay
             else
             {
                 SetConnection();
+                ApplyOutput();
                 UpdateOffsets();
                 UpdateVisibility();
                 Track();
@@ -231,8 +240,8 @@ namespace External_Crosshair_Overlay
         void SetConnection()
         {
             adjusting = plusDown = minusDown = false;
-            state = new InputState { HideOnRightClick = config.HideOnRightClick };
-            state.Buttons(RawInput.CurrentButtons());
+            state = new InputState(config);
+            state.SyncButtons(RawInput.CurrentButtons());
             Profile.Text = config.Game == "Default" ? "기본 설정" :
                 config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
             Status.Text = target != null ? "게임 창에 연결했습니다." :
@@ -245,6 +254,58 @@ namespace External_Crosshair_Overlay
             config = value;
             SetConnection();
             string status = Status.Text;
+            editingAlternate = false;
+            EnableAlternate.IsChecked = config.UseAlternate;
+            EditorChoice.SelectedIndex = 0;
+            EditorChoice.IsEnabled = config.UseAlternate;
+            LoadMouseRows();
+            pictures[0] = ReadImage(value.Image);
+            pictures[1] = value.UseAlternate ? ReadImage(value.Alternate?.Image) : null;
+            LoadStyle(value);
+            loading = false;
+            Apply();
+            savedSnapshot = ConfigSaver.Snapshot(config);
+            Status.Text = status;
+        }
+
+        void PresetChanged(object sender, RoutedEventArgs e)
+        {
+            if (loading) return;
+            loading = true;
+            if (!ColorsValid)
+            {
+                EditorChoice.SelectedIndex = editingAlternate ? 1 : 0;
+                EnableAlternate.IsChecked = config.UseAlternate;
+                loading = false;
+                Status.Text = "색상을 먼저 확인하세요.";
+                return;
+            }
+            if (sender == EnableAlternate)
+            {
+                if (EnableAlternate.IsChecked == true)
+                {
+                    if (config.Alternate == null) pictures[1] = pictures[0];
+                    else if (pictures[1] == null) pictures[1] = ReadImage(config.Alternate.Image);
+                    config.EnableAlternate();
+                }
+                else
+                {
+                    config.UseAlternate = false;
+                    state.ResetAlternate();
+                }
+                LoadMouseRows();
+                EditorChoice.IsEnabled = config.UseAlternate;
+                EditorChoice.SelectedIndex = config.UseAlternate ? 1 : 0;
+            }
+            editingAlternate = config.UseAlternate && EditorChoice.SelectedIndex == 1;
+            LoadStyle(Editing);
+            loading = false;
+            Apply();
+        }
+
+        void LoadStyle(SightStyle value)
+        {
+            PreviewTitle.Text = editingAlternate ? "미리보기  ·  보조" : "미리보기  ·  기본";
             Mode.SelectedIndex = (int)value.Reach;
             Arm.Value = value.Length;
             Weight.Value = value.Thickness;
@@ -257,7 +318,6 @@ namespace External_Crosshair_Overlay
             ShowLineOutline.IsChecked = value.ShowLineOutline;
             ShowDotOutline.IsChecked = value.ShowDotOutline;
             Alpha.Value = value.Opacity * 100;
-            HideOnRightClick.IsChecked = value.HideOnRightClick;
             Scale.Value = value.ImageScale * 100;
             LineBorder.Value = value.OutlineThickness;
             DotBorder.Value = value.DotOutlineThickness;
@@ -266,13 +326,6 @@ namespace External_Crosshair_Overlay
             LinkDotColors.IsChecked = value.LinkDotColors;
             DotFill.Value = value.EffectiveDotColor;
             DotEdge.Value = value.EffectiveDotOutlineColor;
-            picture = null;
-            // A profile opened offline may point at an unmounted drive.
-            if (!string.IsNullOrWhiteSpace(value.Image)) ReadImage(value.Image);
-            loading = false;
-            Apply();
-            savedSnapshot = ConfigSaver.Snapshot(config);
-            Status.Text = status;
         }
 
         void Track()
@@ -287,7 +340,7 @@ namespace External_Crosshair_Overlay
                 adjusting = false;
                 Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
             }
-            overlay.Track(target?.Handle ?? IntPtr.Zero, config.Reach);
+            overlay.Track(target?.Handle ?? IntPtr.Zero, config.Style(state.AlternateActive).Reach);
         }
 
         void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
@@ -296,8 +349,8 @@ namespace External_Crosshair_Overlay
         void UpdateDotColors()
         {
             bool linked = LinkDotColors.IsChecked == true;
-            bool unlinking = config.LinkDotColors && !linked;
-            config.LinkDotColors = linked;
+            bool unlinking = Editing.LinkDotColors && !linked;
+            Editing.LinkDotColors = linked;
             DotFill.IsEnabled = DotEdge.IsEnabled = !linked;
             if (linked || unlinking)
             {
@@ -306,15 +359,15 @@ namespace External_Crosshair_Overlay
                 loading = true;
                 try
                 {
-                    DotFill.Value = config.EffectiveDotColor;
-                    DotEdge.Value = config.EffectiveDotOutlineColor;
+                    DotFill.Value = Editing.EffectiveDotColor;
+                    DotEdge.Value = Editing.EffectiveDotOutlineColor;
                 }
                 finally { loading = false; }
             }
             else
             {
-                if (DotFill.Valid) config.DotColor = DotFill.Value;
-                if (DotEdge.Valid) config.DotOutlineColor = DotEdge.Value;
+                if (DotFill.Valid) Editing.DotColor = DotFill.Value;
+                if (DotEdge.Valid) Editing.DotOutlineColor = DotEdge.Value;
             }
             LinkDotColors.IsEnabled = linked || (DotFill.Valid && DotEdge.Valid);
         }
@@ -324,32 +377,30 @@ namespace External_Crosshair_Overlay
         void Apply()
         {
             if (loading) return;
-            config.Reach = (Reach)Mode.SelectedIndex;
-            config.Length = (int)Arm.Value;
-            config.Thickness = (int)Weight.Value;
-            config.Gap = (int)Gap.Value;
-            config.DotSize = (int)Dot.Value;
-            config.ShowLeftArm = ShowLeftArm.IsChecked == true;
-            config.ShowRightArm = ShowRightArm.IsChecked == true;
-            config.ShowTopArm = ShowTopArm.IsChecked == true;
-            config.ShowBottomArm = ShowBottomArm.IsChecked == true;
-            config.ShowLineOutline = ShowLineOutline.IsChecked == true;
-            config.ShowDotOutline = ShowDotOutline.IsChecked == true;
-            config.OutlineThickness = (int)LineBorder.Value;
-            config.DotOutlineThickness = (int)DotBorder.Value;
-            if (LineFill.Valid) config.Color = LineFill.Value;
-            if (LineEdge.Valid) config.OutlineColor = LineEdge.Value;
+            Editing.Reach = (Reach)Mode.SelectedIndex;
+            Editing.Length = (int)Arm.Value;
+            Editing.Thickness = (int)Weight.Value;
+            Editing.Gap = (int)Gap.Value;
+            Editing.DotSize = (int)Dot.Value;
+            Editing.ShowLeftArm = ShowLeftArm.IsChecked == true;
+            Editing.ShowRightArm = ShowRightArm.IsChecked == true;
+            Editing.ShowTopArm = ShowTopArm.IsChecked == true;
+            Editing.ShowBottomArm = ShowBottomArm.IsChecked == true;
+            Editing.ShowLineOutline = ShowLineOutline.IsChecked == true;
+            Editing.ShowDotOutline = ShowDotOutline.IsChecked == true;
+            Editing.OutlineThickness = (int)LineBorder.Value;
+            Editing.DotOutlineThickness = (int)DotBorder.Value;
+            if (LineFill.Valid) Editing.Color = LineFill.Value;
+            if (LineEdge.Valid) Editing.OutlineColor = LineEdge.Value;
             UpdateDotColors();
-            config.HideOnRightClick = HideOnRightClick.IsChecked == true;
-            state.HideOnRightClick = config.HideOnRightClick;
-            config.Opacity = Alpha.Value / 100;
-            config.ImageScale = Scale.Value / 100;
-            Arm.IsEnabled = config.Reach == Reach.Fixed;
+            Editing.Opacity = Alpha.Value / 100;
+            Editing.ImageScale = Scale.Value / 100;
+            Arm.IsEnabled = Editing.Reach == Reach.Fixed;
             Lines.IsEnabled = picture == null;
             ScalePanel.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
-            PictureName.Text = picture == null ? "기본 십자선" : Path.GetFileName(config.Image);
-            Preview.Apply(config, picture, true);
-            overlay.Sight.Apply(config, picture);
+            PictureName.Text = picture == null ? "기본 십자선" : Path.GetFileName(Editing.Image);
+            Preview.Apply(Editing, picture, true);
+            ApplyOutput();
             UpdateOffsets();
             UpdateVisibility();
             Track();
@@ -386,11 +437,17 @@ namespace External_Crosshair_Overlay
         {
             var dlg = new Microsoft.Win32.OpenFileDialog {
                 Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" };
-            if (dlg.ShowDialog(this) == true && ReadImage(dlg.FileName)) Apply();
+            if (dlg.ShowDialog(this) != true) return;
+            var selected = ReadImage(dlg.FileName);
+            if (selected == null) return;
+            picture = selected;
+            Editing.Image = dlg.FileName;
+            Apply();
         }
 
-        bool ReadImage(string file)
+        BitmapSource ReadImage(string file)
         {
+            if (string.IsNullOrWhiteSpace(file)) return null;
             try
             {
                 using (var stream = File.OpenRead(file))
@@ -401,29 +458,41 @@ namespace External_Crosshair_Overlay
                     img.StreamSource = stream;
                     img.EndInit();
                     img.Freeze();
-                    picture = img;
-                    config.Image = file;
-                    return true;
+                    return img;
                 }
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, "이미지 읽기 실패");
-                return false;
+                return null;
             }
         }
 
         void ResetImage(object sender, RoutedEventArgs e)
         {
             picture = null;
-            config.Image = "";
+            Editing.Image = "";
             Apply();
+        }
+
+        void ApplyOutput()
+        {
+            bool alternate = state.AlternateActive;
+            overlay.Sight.Apply(config.Style(alternate), pictures[alternate ? 1 : 0], false, config);
         }
 
         void Buttons(int flags)
         {
-            bool before = state.Visible;
+            if (config == null || target == null) return;
+            // A release after switching windows must still clear a held action.
+            if (GetForegroundWindow() != target.Handle) flags &= 0x2AA;
+            bool before = state.Visible, alternate = state.AlternateActive;
             state.Buttons(flags);
+            if (alternate != state.AlternateActive)
+            {
+                ApplyOutput();
+                Track();
+            }
             if (before != state.Visible) UpdateVisibility();
         }
 

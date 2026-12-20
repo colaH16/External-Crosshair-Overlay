@@ -172,18 +172,42 @@ class WindowsSmoke
         if (arm.IsEnabled) throw new Exception("Monitor reach");
         Console.WriteLine("PASS independent UI controls");
 
-        var hide = (CheckBox)main.FindName("HideOnRightClick");
         var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var state = (InputState)main.GetType().GetField("state", fields).GetValue(main);
+        state.SyncButtons(0);
         var settings = (OverlayConfig)main.GetType().GetField("config", fields).GetValue(main);
-        if (hide.IsChecked != true || !hide.IsEnabled) throw new Exception("Right-click checkbox default");
+        // AC-016, AC-020, AC-022: the right-button menu includes the legacy hold behavior.
+        var mouse = (ComboBox[])main.GetType().GetField("mouseMenus", fields).GetValue(main);
+        var hide = mouse[1];
+        if (hide.SelectedIndex != 1 || hide.Items.Count != 3) throw new Exception("Right-click default");
         state.Buttons(4);
-        hide.IsChecked = false;
+        hide.SelectedIndex = 0;
         if (!state.Visible || settings.HideOnRightClick) throw new Exception("Disable right-click hiding");
-        hide.IsChecked = true;
+        hide.SelectedIndex = 1;
         if (state.Visible || !settings.HideOnRightClick) throw new Exception("Enable right-click hiding");
         state.Buttons(8);
-        Console.WriteLine("PASS right-click checkbox updates live state and profile");
+        Console.WriteLine("PASS live right-click mapping and default");
+        var enable = (CheckBox)main.FindName("EnableAlternate");
+        var choice = (ComboBox)main.FindName("EditorChoice");
+        var gap = (Slider)main.FindName("Gap");
+        var size = (Slider)main.FindName("Dot");
+        enable.IsChecked = true;
+        if (choice.SelectedIndex != 1 || hide.Items.Count != 5 || size.Value != 4)
+            throw new Exception("Alternate not available");
+        size.Value = 0;
+        gap.Value = 20;
+        hide.SelectedIndex = 3;
+        choice.SelectedIndex = 0;
+        if (size.Value != 4 || gap.Value != 6 || settings.Alternate.Gap != 20 ||
+            settings.Alternate.DotSize != 0 || settings.RightAction != InputAction.HoldAlternate)
+            throw new Exception("Preset isolation");
+        state.Buttons(4);
+        if (!state.AlternateActive || !state.Visible) throw new Exception("Alternate hold");
+        state.Buttons(8);
+        if (state.AlternateActive) throw new Exception("Return to primary");
+        hide.SelectedIndex = 1;
+        enable.IsChecked = false;
+        Console.WriteLine("PASS independent preset editing and right-button hold");
 
         // AC-013: each checkbox updates the live profile independently.
         var top = (CheckBox)main.FindName("ShowTopArm");

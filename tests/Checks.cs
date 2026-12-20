@@ -85,6 +85,26 @@ class Checks
         state.Toggle();
         state.Buttons(8);
         Check(!state.Visible, "ignored release respects manual hide");
+        // AC-020, AC-023, AC-024: raw button down and up, repeated toggles and priority.
+        var map = new OverlayConfig { LeftAction = InputAction.ToggleHide, RightAction = InputAction.HoldAlternate,
+            MiddleAction = InputAction.ToggleAlternate, X1Action = InputAction.HoldHide, X2Action = InputAction.None };
+        map.EnableAlternate();
+        var mixed = new InputState(map);
+        mixed.Buttons(4);
+        Check(mixed.AlternateActive && mixed.Visible, "right hold alternate");
+        mixed.Buttons(64 | 256);
+        Check(!mixed.Visible, "side hide overrides alternate");
+        mixed.Buttons(128 | 512);
+        Check(mixed.Visible && mixed.AlternateActive, "side release returns to alternate");
+        mixed.Buttons(8);
+        Check(mixed.Visible && !mixed.AlternateActive, "right release returns primary");
+        mixed.Buttons(1); mixed.Buttons(1); mixed.Buttons(2);
+        Check(!mixed.Visible, "left toggles only once per press");
+        mixed.Buttons(1); mixed.Buttons(2);
+        mixed.Buttons(16); mixed.Buttons(32);
+        Check(mixed.Visible && mixed.AlternateActive, "wheel toggles alternate");
+        mixed.Buttons(16); mixed.Buttons(32);
+        Check(!mixed.AlternateActive, "wheel toggles primary");
         string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -113,6 +133,41 @@ class Checks
             Check(reopened.EffectiveDotColor == "#000000" && reopened.EffectiveDotOutlineColor == "#AABBCC",
                 "unlink restores both original colors");
 
+            // AC-022: initialize the alternate exactly once and persist independent styles.
+            var dual = new OverlayConfig { Game = "Dual.exe", DotSize = 6, Gap = 3, OffsetX = 11,
+                ShowTopArm = false, LinkDotColors = true, DotColor = "#000000" };
+            Check(!dual.UseAlternate && dual.Alternate == null, "single preset by default");
+            dual.EnableAlternate();
+            Check(dual.Alternate.DotSize == 6 && dual.Alternate.Gap == 3 && dual.Alternate.LinkDotColors &&
+                !dual.Alternate.ShowTopArm && dual.Alternate.DotColor == "#000000", "first enable clones style");
+            dual.Alternate.DotSize = 0;
+            dual.Alternate.Gap = 19;
+            dual.Gap = 4;
+            testColors.Save(dual);
+            dual = testColors.Load("Dual.exe");
+            Check(dual.Style(false).Gap == 4 && dual.Style(false).DotSize == 6 &&
+                dual.Style(true).Gap == 19 && dual.Style(true).DotSize == 0 &&
+                dual.OffsetX == 11, "independent alternate round trip");
+            // AC-020, AC-021: independent per-profile button and keyboard mappings.
+            dual.RightAction = InputAction.ToggleAlternate;
+            dual.LeftAction = InputAction.HoldAlternate;
+            dual.MiddleAction = InputAction.ToggleHide;
+            dual.X1Action = InputAction.None;
+            dual.Shortcuts = new[] { new Shortcut(75, InputAction.HoldAlternate, 3) };
+            testColors.Save(dual);
+            var mapped = testColors.Load(dual.Game);
+            Check(mapped.RightAction == InputAction.ToggleAlternate && mapped.LeftAction == InputAction.HoldAlternate &&
+                mapped.MiddleAction == InputAction.ToggleHide && mapped.X1Action == InputAction.None &&
+                mapped.X2Action == InputAction.HoldHide && mapped.Shortcuts.Length == 1 &&
+                mapped.Shortcuts[0].Modifiers == 3, "button and shortcut round trip");
+            mapped.Shortcuts = new Shortcut[0];
+            testColors.Save(mapped);
+            Check(testColors.Load(dual.Game).Shortcuts.Length == 0, "cleared keyboard shortcuts stay empty");
+            File.WriteAllText(testColors.FilePath, "<ArrayOfOverlayConfig><OverlayConfig Game='Ordered.exe'>" +
+                "<RightAction>ToggleAlternate</RightAction><HideOnRightClick>false</HideOnRightClick>" +
+                "</OverlayConfig></ArrayOfOverlayConfig>");
+            Check(testColors.Load("Ordered.exe").RightAction == InputAction.ToggleAlternate,
+                "explicit mapping takes precedence over legacy XML order");
             var preset = store.Load("Default");
             preset.Opacity = .73;
             store.Save(preset);
@@ -167,6 +222,7 @@ class Checks
             // AC-032: absent switches default on, while legacy zero widths stay invisible.
             Check(old.ShowTopArm && old.ShowBottomArm && old.ShowLeftArm && old.ShowRightArm &&
                 old.ShowLineOutline && old.ShowDotOutline, "legacy component defaults");
+            Check(old.Shortcuts.Length == 10 && old.Shortcuts[0].Key == 0xBB, "legacy hotkeys");
             Check(old.HideOnRightClick, "legacy right-click default");
             Check(old.DotColor == "#00ABCD" && old.OutlineThickness == 0 && old.DotOutlineThickness == 0,
                 "legacy outlines off");
