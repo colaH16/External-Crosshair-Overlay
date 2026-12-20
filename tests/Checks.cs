@@ -14,8 +14,103 @@ class Checks
         count++;
     }
 
+    // AC-046. Use explicit monotonic timestamps so boundary cases never depend on Sleep.
+    static void CheckDelay()
+    {
+        var config = new OverlayConfig { RightAction = InputAction.HoldAlternate,
+            MiddleAction = InputAction.ToggleAlternate, LeftAction = InputAction.ToggleAlternate,
+            X1Action = InputAction.HoldAlternate, X2Action = InputAction.HoldHide };
+        config.EnableAlternate();
+        var input = new InputState(config);
+        long start = 1234567, hz = System.Diagnostics.Stopwatch.Frequency;
+        input.Buttons(4, start);
+        Check(input.AlternateActive && input.NextEntry.Due == 0, "zero remains immediate");
+        input.Buttons(8, start);
+        config.AlternateDelayMs = new[] { 1000, 200, 400, 0, 800 };
+        input.Buttons(4, start);
+        long due = start + (hz * 200 + 999) / 1000;
+        Check(input.IsPressed(1) && !input.AlternateActive && input.NextEntry.Due == due, "hold waits");
+        input.Buttons(4, start + 5);
+        input.Advance(due - 1);
+        Check(!input.AlternateActive && input.NextEntry.Due == due, "repeat does not extend deadline");
+        input.Buttons(8, due - 1);
+        input.Advance(due);
+        Check(!input.AlternateActive && input.NextEntry.Due == 0, "release one tick before deadline");
+        input.Buttons(4, start);
+        input.Buttons(8, start + 5);
+        input.Buttons(4, start + 10);
+        input.Advance(due);
+        Check(!input.AlternateActive && input.NextEntry.Due == due + 10, "no stale entry on re-press");
+        input.Advance(due + 10);
+        Check(input.AlternateActive && input.NextEntry.Due == 0, "hold reaches exact deadline");
+        input.Buttons(8, due + 11);
+        Check(!input.AlternateActive, "immediate hold exit");
+
+        input.Buttons(16, start);
+        input.Buttons(16, start + 1);
+        input.Buttons(32, start + 2);
+        long toggleDue = input.NextEntry.Due;
+        Check(!input.AlternateActive && toggleDue > due, "toggle release and repeated down keep waiting");
+        input.Buttons(16, toggleDue - 1);
+        input.Advance(toggleDue);
+        Check(!input.AlternateActive && input.NextEntry.Due == 0, "second click cancels");
+        input.Buttons(32, toggleDue);
+        input.Buttons(1, start);
+        input.Buttons(2, start + 1);
+        Check(input.NextEntry.Due == start + hz, "1000ms maximum");
+        input.Advance(start + hz);
+        Check(input.AlternateSelected && input.AlternateActive, "toggle matures after release");
+        input.Buttons(16, start + hz + 1);
+        Check(!input.AlternateActive && input.NextEntry.Due == 0, "any toggle exits immediately");
+        input.Resume(0);
+        input.Buttons(16, start);
+        input.Buttons(4, start + 1);
+        input.Buttons(32, start + 2);
+        input.Buttons(8, start + 3);
+        Check(input.NextEntry.Due == toggleDue, "release preserves other pending request");
+        input.Buttons(1, start + 4);
+        Check(input.NextEntry.Due == 0, "other toggle cancels same selection");
+        input.Resume(0);
+        input.Buttons(4, start);
+        input.Buttons(64, start + 1);
+        Check(input.AlternateActive, "second button with zero delay");
+        input.Buttons(128, start + 2);
+        Check(!input.AlternateActive && input.NextEntry.Due == due, "independent hold deadlines");
+        input.Buttons(256, start + 3);
+        Check(!input.Visible && !input.AlternateActive, "hide independent of delay");
+        input.Advance(due);
+        Check(input.AlternateActive && !input.Visible, "hidden entry stays hidden");
+        input.Buttons(512, due + 1);
+        Check(input.Visible && input.AlternateActive, "last hide released");
+        input.Resume(0);
+        input.Buttons(4, start);
+        input.Buttons(16, start + 1);
+        input.CancelEntries();
+        input.Advance(start + hz);
+        Check(!input.AlternateActive && input.NextEntry.Due == 0, "focus loss drops pending requests");
+        input.SyncButtons(4, false);
+        Check(!input.AlternateActive, "device change while away cannot restore cancelled hold");
+        input.Resume(4 | 16);
+        input.Buttons(16, start);
+        Check(input.AlternateActive && !input.AlternateSelected && input.NextEntry.Due == 0, "held on return");
+        input.Resume(0);
+        input.Buttons(4, start);
+        input.SyncButtons(0);
+        input.Advance(due);
+        Check(!input.AlternateActive, "device resync cancels pending hold");
+        input.Buttons(4, start);
+        input.FinishInput(start, start + 17);
+        var stats = new LatencyStats();
+        stats.RecordDelayed(input.NextEntry, due + 400, due + 411);
+        Check(stats.Count == 1 && stats.LastDelayMs == 200 && stats.LastOvershoot == 400 &&
+            stats.LastProcessing == 28 && stats.Measure(hz).Mean < 1, "exclude delay and timer overshoot");
+        stats.Reset();
+        Check(stats.Count == 0 && stats.LastDelayMs == 0, "clear delayed diagnostics");
+    }
+
     static void Main()
     {
+        CheckDelay();
         var latency = new LatencyStats();
         Check(latency.Measure(1000) == null, "empty latency batch");
         latency.Record(20);
@@ -245,6 +340,13 @@ class Checks
             dual.Shortcuts = new[] { new Shortcut(75, InputAction.HoldAlternate, 3) };
             testColors.Save(dual);
             var mapped = testColors.Load(dual.Game);
+            mapped.AlternateDelayMs = new[] { 0, 200, 400, 800, 1000 };
+            testColors.Save(mapped);
+            Check(testColors.Load(dual.Game).AlternateDelayMs.SequenceEqual(mapped.AlternateDelayMs) &&
+                testColors.Load("Elsewhere.exe").DelayMs(1) == 0, "per-game and per-button delays");
+            var malformed = new OverlayConfig { AlternateDelayMs = new[] { -1, 2000, 250 } };
+            malformed.Normalize();
+            Check(malformed.AlternateDelayMs.SequenceEqual(new[] { 0, 1000, 250, 0, 0 }), "clamp and fill delays");
             Check(mapped.RightAction == InputAction.ToggleAlternate && mapped.LeftAction == InputAction.HoldAlternate &&
                 mapped.MiddleAction == InputAction.ToggleHide && mapped.X1Action == InputAction.None &&
                 mapped.X2Action == InputAction.HoldHide && mapped.Shortcuts.Length == 1 &&
@@ -255,6 +357,7 @@ class Checks
             File.WriteAllText(testColors.FilePath, "<ArrayOfOverlayConfig><OverlayConfig Game='Ordered.exe'>" +
                 "<RightAction>ToggleAlternate</RightAction><HideOnRightClick>false</HideOnRightClick>" +
                 "</OverlayConfig></ArrayOfOverlayConfig>");
+            Check(testColors.Load("Ordered.exe").AlternateDelayMs.All(x => x == 0), "legacy delays default to zero");
             Check(testColors.Load("Ordered.exe").RightAction == InputAction.ToggleAlternate,
                 "explicit mapping takes precedence over legacy XML order");
             var preset = store.Load("Default");

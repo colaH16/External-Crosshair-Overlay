@@ -245,6 +245,54 @@ class WindowsSmoke
             throw new Exception("Trial reset or tab exit");
         Console.WriteLine("PASS isolated offline input and latency summary");
 
+        // AC-046: drive the real controls and use deterministic expiry instead of Sleep.
+        enable.IsChecked = true;
+        choice.SelectedIndex = 0;
+        pages.SelectedIndex = 1;
+        hide.SelectedIndex = 3;
+        var delay = ((TextBox[])main.GetType().GetField("delayFields", fields).GetValue(main))[1];
+        if (((StackPanel)delay.Parent).Visibility != Visibility.Visible || delay.Text != "0")
+            throw new Exception("Missing per-button delay field");
+        delay.Text = "120";
+        delay.Text = "1200";
+        if (settings.DelayMs(1) != 0) throw new Exception("Partial invalid delay saved");
+        delay.Text = "200";
+        if (settings.DelayMs(1) != 200 || settings.DelayMs(3) != 0) throw new Exception("Independent delay edits");
+        setTrial.Invoke(main, new object[] { true });
+        trialState = (InputState)main.GetType().GetField("testing", fields).GetValue(main);
+        trialState.SyncButtons(0);
+        var timer = (DispatcherTimer)main.GetType().GetField("entryTimer", fields).GetValue(main);
+        var complete = main.GetType().GetMethod("CompleteEntry", fields);
+        long press = System.Diagnostics.Stopwatch.GetTimestamp();
+        inputTrial.Invoke(main, new object[] { 4, press });
+        if (trialState.AlternateActive || !timer.IsEnabled || trial.Count != 0) throw new Exception("Entry timer");
+        inputTrial.Invoke(main, new object[] { 8, press + 1 });
+        if (timer.IsEnabled || trial.Count != 0) throw new Exception("Short hold cancelled");
+        hide.SelectedIndex = 4;
+        inputTrial.Invoke(main, new object[] { 4, press });
+        inputTrial.Invoke(main, new object[] { 8, press + 1 });
+        inputTrial.Invoke(main, new object[] { 4, press + 2 });
+        inputTrial.Invoke(main, new object[] { 8, press + 3 });
+        if (timer.IsEnabled || trial.Count != 0) throw new Exception("Toggle cancelled");
+        inputTrial.Invoke(main, new object[] { 4, System.Diagnostics.Stopwatch.GetTimestamp() });
+        inputTrial.Invoke(main, new object[] { 8, System.Diagnostics.Stopwatch.GetTimestamp() });
+        long deadline = trialState.NextEntry.Due;
+        complete.Invoke(main, new object[] { deadline - 1 });
+        if (trialState.AlternateActive) throw new Exception("Early switch");
+        complete.Invoke(main, new object[] { deadline });
+        if (!trialState.AlternateActive || timer.IsEnabled) throw new Exception("Delayed switch");
+        inputTrial.Invoke(main, new object[] { 4, System.Diagnostics.Stopwatch.GetTimestamp() });
+        if (trialState.AlternateActive || timer.IsEnabled) throw new Exception("Immediate return");
+        inputTrial.Invoke(main, new object[] { 8, System.Diagnostics.Stopwatch.GetTimestamp() });
+        inputTrial.Invoke(main, new object[] { 4, System.Diagnostics.Stopwatch.GetTimestamp() });
+        if (!timer.IsEnabled) throw new Exception("Pending on trial exit");
+        pages.SelectedIndex = 0;
+        if (timer.IsEnabled) throw new Exception("Stale trial timer");
+        hide.SelectedIndex = 1;
+        if (((StackPanel)delay.Parent).Visibility != Visibility.Collapsed) throw new Exception("Delay on hide");
+        enable.IsChecked = false;
+        Console.WriteLine("PASS ADS fields, hold and toggle cancellation, synthetic expiry, exit and teardown");
+
         var kind = (ComboBox)main.FindName("DotKind");
         var aa = (CheckBox)main.FindName("DotAA");
         kind.SelectedIndex = 3;

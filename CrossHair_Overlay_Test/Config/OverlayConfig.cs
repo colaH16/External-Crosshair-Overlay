@@ -159,6 +159,17 @@ namespace External_Crosshair_Overlay.Config
         public InputAction X1Action { get; set; } = InputAction.HoldHide;
         public InputAction X2Action { get; set; } = InputAction.HoldHide;
 
+        // Index order matches MouseAction. Missing entries in older profiles are immediate.
+        public const int MaxDelayMs = 1000;
+        public int[] AlternateDelayMs { get; set; } = new int[5];
+
+        public int DelayMs(int index)
+        {
+            if (index < 0 || index >= 5) throw new ArgumentOutOfRangeException(nameof(index));
+            return AlternateDelayMs == null || index >= AlternateDelayMs.Length
+                ? 0 : Math.Max(0, Math.Min(MaxDelayMs, AlternateDelayMs[index]));
+        }
+
         public InputAction MouseAction(int index)
         {
             switch (index)
@@ -203,6 +214,9 @@ namespace External_Crosshair_Overlay.Config
         public override void Normalize()
         {
             base.Normalize();
+            var delays = new int[5];
+            for (int i = 0; i < delays.Length; i++) delays[i] = DelayMs(i);
+            AlternateDelayMs = delays;
             if (UseAlternate) EnableAlternate();
             Alternate?.Normalize();
             OffsetX = LimitOffset(OffsetX);

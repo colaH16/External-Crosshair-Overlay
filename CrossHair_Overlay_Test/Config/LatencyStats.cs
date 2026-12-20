@@ -14,7 +14,25 @@ namespace External_Crosshair_Overlay.Config
             if (elapsed >= 0 && Count < Capacity) ticks[Count++] = elapsed;
         }
 
-        public void Reset() { Count = 0; }
+        public int LastDelayMs { get; private set; }
+        public long LastOvershoot { get; private set; }
+        public long LastProcessing { get; private set; }
+
+        // AC-046. Only the work on either side of a scheduled wait is processing.
+        public void RecordDelayed(InputState.Entry entry, long wake, long end)
+        {
+            if (Count >= Capacity || entry.Due == 0 || wake < entry.Due || end < wake) return;
+            LastDelayMs = entry.Delay;
+            LastOvershoot = wake - entry.Due;
+            LastProcessing = entry.InputTicks + end - wake;
+            Record(LastProcessing);
+        }
+
+        public void Reset()
+        {
+            Count = LastDelayMs = 0;
+            LastOvershoot = LastProcessing = 0;
+        }
 
         public Result Measure(long frequency)
         {

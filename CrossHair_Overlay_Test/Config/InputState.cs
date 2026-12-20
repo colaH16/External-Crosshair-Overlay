@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using External_Crosshair_Overlay.Config;
 
 namespace External_Crosshair_Overlay
@@ -37,6 +37,26 @@ namespace External_Crosshair_Overlay
     {
         readonly OverlayConfig profile;
         int pressed;
+        // A hold belongs to a physical button. All toggle buttons control one selection.
+        public struct Entry
+        {
+            public long Due, Start, InputTicks;
+            public int Delay;
+            public bool Toggle;
+        }
+
+        readonly Entry[] waiting = new Entry[5];
+        int pendingToggle = -1;
+        public Entry NextEntry
+        {
+            get
+            {
+                Entry first = default(Entry);
+                foreach (var entry in waiting)
+                    if (entry.Due != 0 && (first.Due == 0 || entry.Due < first.Due)) first = entry;
+                return first;
+            }
+        }
         public bool Disabled { get; private set; }
         public bool AlternateSelected { get; private set; }
         public bool HideOnRightClick
@@ -56,7 +76,8 @@ namespace External_Crosshair_Overlay
         public bool Holding(InputAction action)
         {
             for (int i = 0; i < 5; ++i)
-                if (IsPressed(i) && profile.MouseAction(i) == action) return true;
+                if (IsPressed(i) && profile.MouseAction(i) == action &&
+                    (action != InputAction.HoldAlternate || waiting[i].Due == 0)) return true;
             return false;
         }
 
@@ -64,29 +85,89 @@ namespace External_Crosshair_Overlay
         public bool AlternateActive => profile.UseAlternate &&
             (AlternateSelected || Holding(InputAction.HoldAlternate));
 
-        public void ResetAlternate() { AlternateSelected = false; }
+        public void ResetAlternate()
+        {
+            AlternateSelected = false;
+            CancelEntries();
+        }
+
+        public void CancelEntries()
+        {
+            for (int i = 0; i < waiting.Length; i++) CancelEntry(i);
+        }
+
+        public void CancelEntry(int i)
+        {
+            if (waiting[i].Due == 0) return;
+            // Cancelling an unfulfilled hold must not turn it into a live hold.
+            if (!waiting[i].Toggle) pressed &= ~(1 << (2 * i));
+            if (pendingToggle == i) pendingToggle = -1;
+            waiting[i] = default(Entry);
+        }
 
         public void Toggle() { Disabled = !Disabled; }
 
-        void Trigger(InputAction action)
+        void Trigger(int i, long start, bool wasAlternate)
         {
+            var action = profile.MouseAction(i);
             if (action == InputAction.ToggleHide) Toggle();
-            if (action == InputAction.ToggleAlternate && profile.UseAlternate)
-                AlternateSelected = !AlternateSelected;
+            if (!profile.UseAlternate || !NeedsAlternate(action)) return;
+
+            bool toggle = action == InputAction.ToggleAlternate;
+            if (toggle && pendingToggle >= 0) { CancelEntry(pendingToggle); return; }
+            if (toggle && AlternateSelected) { AlternateSelected = false; return; }
+
+            int delay = profile.DelayMs(i);
+            if (delay == 0 || wasAlternate)
+            {
+                if (toggle) AlternateSelected = true;
+                return;
+            }
+            if (toggle) pendingToggle = i;
+            waiting[i] = new Entry { Toggle = toggle, Start = start, Delay = delay,
+                Due = start + (delay * Stopwatch.Frequency + 999) / 1000 };
         }
 
-        // RAWMOUSE has a down/up bit pair for each button. A repeated down is not a new click.
-        public void Buttons(int flags)
+        public void FinishInput(long start, long end)
+        {
+            for (int i = 0; i < waiting.Length; ++i)
+                if (waiting[i].Due != 0 && waiting[i].Start == start) waiting[i].InputTicks = end - start;
+        }
+
+        // AC-046. Even if a wake-up is early or stale, only current deadlines count.
+        public void Advance(long now)
+        {
+            for (int i = 0; i < waiting.Length; i++)
+            {
+                var entry = waiting[i];
+                if (entry.Due == 0 || now < entry.Due) continue;
+                if (entry.Toggle)
+                {
+                    AlternateSelected = profile.UseAlternate && profile.MouseAction(i) == InputAction.ToggleAlternate;
+                    pendingToggle = -1;
+                }
+                waiting[i] = default(Entry);
+            }
+        }
+
+        public void Buttons(int flags) => Buttons(flags, Stopwatch.GetTimestamp());
+
+        public void Buttons(int flags, long start)
         {
             for (int i = 0; i < 5; ++i)
             {
                 int bit = 1 << (2 * i);
                 if ((flags & bit) != 0 && (pressed & bit) == 0)
                 {
+                    bool active = AlternateActive;
                     pressed |= bit;
-                    Trigger(profile.MouseAction(i));
+                    Trigger(i, start, active);
                 }
-                if ((flags & (bit << 1)) != 0) pressed &= ~bit;
+                if ((flags & (bit << 1)) != 0)
+                {
+                    pressed &= ~bit;
+                    if (!waiting[i].Toggle) CancelEntry(i);
+                }
             }
         }
 
@@ -94,10 +175,15 @@ namespace External_Crosshair_Overlay
         public void Resume(int buttons)
         {
             Disabled = false;
-            AlternateSelected = false;
+            ResetAlternate();
             SyncButtons(buttons);
         }
 
-        public void SyncButtons(int flags) { pressed = flags & 0x155; }
+        public void SyncButtons(int flags, bool acceptNew = true)
+        {
+            pressed = flags & (acceptNew ? 0x155 : pressed);
+            for (int i = 0; i < waiting.Length; i++)
+                if (!IsPressed(i) && !waiting[i].Toggle) CancelEntry(i);
+        }
     }
 }

@@ -73,6 +73,7 @@ namespace External_Crosshair_Overlay
         {
             InitializeComponent();
             CreateMouseRows();
+            entryTimer.Tick += EntryDue;
             Deactivated += (s, args) => { if (testing != null) SetTestMode(false); };
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
             var assembly = typeof(ECO_MainGUI).Assembly;
@@ -123,6 +124,7 @@ namespace External_Crosshair_Overlay
                 return;
             }
             tracker.Stop();
+            entryTimer.Stop();
             target = null;
             input?.Dispose();
             overlay.Close();
@@ -349,6 +351,7 @@ namespace External_Crosshair_Overlay
                 {
                     config.UseAlternate = false;
                     state.ResetAlternate();
+                    entryTimer.Stop();
                 }
                 LoadMouseRows();
                 EditorChoice.IsEnabled = config.UseAlternate;
@@ -394,6 +397,7 @@ namespace External_Crosshair_Overlay
 
         void ResetInput()
         {
+            entryTimer.Stop();
             state.Resume(RawInput.CurrentButtons());
             plusDown = RawInput.IsDown(0xBB);
             minusDown = RawInput.IsDown(0xBD);
@@ -412,6 +416,11 @@ namespace External_Crosshair_Overlay
                 ApplyOutput();
                 overlay.Track(target.Handle, config.Style(state.AlternateActive).Reach);
             }
+            else
+            {
+                entryTimer.Stop();
+                state.CancelEntries();
+            }
             UpdateVisibility();
         }
 
@@ -420,11 +429,14 @@ namespace External_Crosshair_Overlay
             if (testing != null)
             {
                 testing.SyncButtons(RawInput.CurrentButtons());
+                ScheduleEntry();
                 ShowTrial();
                 return;
             }
             if (target == null || config == null) return;
-            state.SyncButtons(RawInput.CurrentButtons());
+            ForegroundChanged(GetForegroundWindow());
+            state.SyncButtons(RawInput.CurrentButtons(), focused);
+            ScheduleEntry();
             ApplyOutput();
             Track();
             UpdateVisibility();
@@ -611,6 +623,75 @@ namespace External_Crosshair_Overlay
             overlay.Sight.Apply(config.Style(alternate), pictures[alternate ? 1 : 0], false, config);
         }
 
+        // AC-046. Use a one-shot dispatcher wake-up, independent of window tracking.
+        // Pending input (including a release or a second click) precedes this callback.
+        readonly DispatcherTimer entryTimer = new DispatcherTimer(DispatcherPriority.Background);
+        long scheduledDue;
+
+        void ScheduleEntry(long? inputStart = null)
+        {
+            var current = testing ?? state;
+            long due = current.NextEntry.Due;
+            if (due == 0)
+            {
+                if (entryTimer.IsEnabled) entryTimer.Stop();
+                return;
+            }
+            if (!entryTimer.IsEnabled || due != scheduledDue)
+            {
+                entryTimer.Stop();
+                scheduledDue = due;
+                double remaining = (due - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+                entryTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(remaining)));
+                entryTimer.Start();
+            }
+            if (inputStart.HasValue) current.FinishInput(inputStart.Value, Stopwatch.GetTimestamp());
+        }
+
+        void EntryDue(object sender, EventArgs args)
+        {
+            long wake = Stopwatch.GetTimestamp();
+            entryTimer.Stop();
+            if (testing == null)
+            {
+                if (target == null || !target.Alive) { Track(); return; }
+                ForegroundChanged(GetForegroundWindow());
+                if (!focused) return;
+            }
+            else if (GetForegroundWindow() != new WindowInteropHelper(this).Handle)
+            {
+                SetTestMode(false);
+                return;
+            }
+
+            CompleteEntry(wake);
+        }
+
+        void CompleteEntry(long wake)
+        {
+            var current = testing ?? state;
+            var entry = current.NextEntry;
+            if (entry.Due == 0) return;
+            if (wake < entry.Due) { ScheduleEntry(); return; }
+            bool alternate = current.AlternateActive;
+            current.Advance(wake);
+            bool changed = current.AlternateActive != alternate;
+            if (testing != null)
+            {
+                if (changed && current.Visible) ShowTrial(wake, entry);
+                else ShowTrial();
+            }
+            else if (changed)
+            {
+                ApplyOutput();
+                Track();
+                long end = Stopwatch.GetTimestamp();
+                if (current.Visible && focused && target != null && overlay.IsVisible)
+                    CurrentBatch.RecordDelayed(entry, wake, end);
+            }
+            ScheduleEntry();
+        }
+
         void Buttons(int flags, long start)
         {
             if (config == null) return;
@@ -624,7 +705,8 @@ namespace External_Crosshair_Overlay
             ForegroundChanged(GetForegroundWindow());
             if (!focused) flags &= 0x2AA;
             bool before = state.Visible, alternate = state.AlternateActive;
-            state.Buttons(flags);
+            state.Buttons(flags, start);
+            ScheduleEntry(start);
             if (alternate != state.AlternateActive)
             {
                 ApplyOutput();
