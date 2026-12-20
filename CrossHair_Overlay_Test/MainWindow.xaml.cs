@@ -88,6 +88,27 @@ namespace External_Crosshair_Overlay
                 "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
         }
 
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var area = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            Width = Math.Min(Width, Math.Floor(area.Width / dpi.DpiScaleX));
+            Height = Math.Min(Height, Math.Floor(area.Height / dpi.DpiScaleY));
+        }
+
+        void LayoutPanels(object sender, SizeChangedEventArgs e)
+        {
+            // Reserve enough room for the full color editors. Narrow windows stack
+            // the preview above them without scaling the reticle itself.
+            bool side = e.NewSize.Width >= 920;
+            DockPanel.SetDock(PreviewArea, side ? Dock.Left : Dock.Top);
+            PreviewArea.Margin = side ? new Thickness(0, 0, 18, 0) : new Thickness(0, 0, 0, 10);
+            PreviewArea.Width = side ? Math.Min(e.NewSize.Width - 630, e.NewSize.Width * .43) : double.NaN;
+            PreviewArea.Height = side ? double.NaN : Math.Min(300, Math.Max(260, e.NewSize.Height - 165));
+        }
+
         void OnLoad(object sender, RoutedEventArgs e)
         {
             try

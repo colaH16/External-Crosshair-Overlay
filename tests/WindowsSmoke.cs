@@ -36,6 +36,57 @@ class WindowsSmoke
         return pixels;
     }
 
+    // AC-012: the largest gap still leaves real, unscaled segments above and below the dot.
+    static void Layout(ECO_MainGUI main)
+    {
+        double width = main.Width, height = main.Height;
+        var preview = (Reticle)main.FindName("Preview");
+        var area = (Grid)main.FindName("PreviewArea");
+        var tabs = (TabControl)main.FindName("Pages");
+        var shape = (ScrollViewer)main.FindName("ShapeScroll");
+        var input = (ScrollViewer)main.FindName("InputScroll");
+        var gap = (Slider)main.FindName("Gap");
+        var dot = (Slider)main.FindName("Dot");
+        var kind = (ComboBox)main.FindName("DotKind");
+        main.Width = 1120;
+        main.Height = 980;
+        gap.Value = 100;
+        dot.Value = 32;
+        kind.SelectedIndex = 3;
+        Idle();
+        if (DockPanel.GetDock(area) != Dock.Left || shape.ScrollableHeight > 0 ||
+            preview.ActualWidth < 260 || preview.ActualHeight < 260)
+            throw new Exception("Full layout: " + preview.RenderSize + " scroll " + shape.ScrollableHeight);
+        var line = (Slider)main.FindName("EdgeAlpha");
+        if (line.TranslatePoint(new Point(), main).Y >= gap.TranslatePoint(new Point(), main).Y ||
+            gap.TranslatePoint(new Point(), main).Y >= kind.TranslatePoint(new Point(), main).Y)
+            throw new Exception("Gap must sit between arm and dot settings");
+        int w = (int)Math.Round(preview.ActualWidth), h = (int)Math.Round(preview.ActualHeight);
+        var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(preview);
+        var pixels = new int[w*h];
+        bitmap.CopyPixels(pixels, w * 4, 0);
+        int center = h/2*w + w/2;
+        if (pixels[center - 120*w] == 0 || pixels[center + 120*w] == 0 || pixels[center + 80*w] != 0)
+            throw new Exception("Missing arm or wrong gap at maximum dot and gap");
+        tabs.SelectedIndex = 1;
+        Idle();
+        if (input.ScrollableHeight > 0) throw new Exception("Input tab overflow");
+        tabs.SelectedIndex = 0;
+        main.Width = 740;
+        main.Height = 690;
+        Idle();
+        if (DockPanel.GetDock(area) != Dock.Top || preview.ActualHeight < 260 || shape.ScrollableHeight <= 0)
+            throw new Exception("Narrow layout");
+        kind.SelectedIndex = 0;
+        gap.Value = 6;
+        dot.Value = 4;
+        main.Width = width;
+        main.Height = height;
+        Idle();
+        Console.WriteLine("PASS preview pixels at max gap, gap placement, both tabs and compact layout");
+    }
+
     // AC-036, AC-043: exercise the real editor against a private throwaway store.
     static void Profiles(ECO_MainGUI main)
     {
@@ -193,6 +244,7 @@ class WindowsSmoke
             throw new Exception("Incorrect window title: " + main.Title);
         Console.WriteLine("PASS launch version and build identity: " + main.Title);
 
+        Layout(main);
         var mode = (ComboBox)main.FindName("Mode");
         var arm = (Slider)main.FindName("Arm");
         mode.SelectedIndex = 0;
