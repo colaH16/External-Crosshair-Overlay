@@ -1,0 +1,85 @@
+using System;
+using System.IO;
+using System.Linq;
+using External_Crosshair_Overlay;
+using External_Crosshair_Overlay.Config;
+
+class Checks
+{
+    static int count;
+    static void Check(bool ok, string name)
+    {
+        if (!ok) throw new Exception(name);
+        Console.WriteLine("PASS " + name);
+        count++;
+    }
+
+    static void Main()
+    {
+        var c = new OverlayConfig();
+        var parts = CrosshairLayout.Parts(c, 3440, 1440, 1720, 720).ToArray();
+        Check(parts.Length == 5 && parts[4].X == 1718 && parts[4].Y == 718 && parts[4].Width == 4, "center dot");
+        Check(parts[0].X == 0 && parts[0].Width == 1712 && parts[1].X + parts[1].Width == 3440, "horizontal reach");
+        Check(parts[2].Y == 0 && parts[2].Height == 712 && parts[3].Y + parts[3].Height == 1440, "vertical reach");
+        c.Thickness = 1;
+        parts = CrosshairLayout.Parts(c, 3440, 1440, 1500, 501).ToArray();
+        Check(parts[0].Width == 1492 && parts[1].Width == 1932 && parts[1].Height == 1, "off-center monitor");
+        c.Reach = Reach.Fixed;
+        c.Length = 47;
+        c.Thickness = 3;
+        c.DotSize = 0;
+        parts = CrosshairLayout.Parts(c, 1280, 720, 640, 360).ToArray();
+        Check(parts.Length == 4 && parts[0].Width == 47 && parts[3].Width == 3 && parts[3].Height == 47, "independent dimensions");
+        c.Length = 10;
+        parts = CrosshairLayout.Parts(c, 1280, 720, 640, 360).ToArray();
+        Check(parts[0].Height == 3 && parts[0].Width == 10 && parts[1].X == 646, "no dot and fixed gap");
+
+        var state = new InputState();
+        state.Buttons(4);
+        Check(!state.Visible, "right down");
+        state.Buttons(256);
+        state.Buttons(8);
+        Check(!state.Visible, "right up while X2 held");
+        state.Buttons(512);
+        Check(state.Visible, "last button up");
+        state.Buttons(64);
+        state.Toggle();
+        state.Buttons(128);
+        Check(!state.Visible, "manual hide persists");
+        state.Toggle();
+        Check(state.Visible, "manual show");
+        state.Buttons(4 | 64 | 256);
+        state.Buttons(128 | 512);
+        Check(!state.Visible, "right remains held");
+        state.Buttons(8);
+        Check(state.Visible, "clear all");
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = new ConfigSaver(Path.Combine(root, "My Overlay.exe"), false);
+            Check(store.FilePath == Path.Combine(root, "My Overlay.conf"), "portable name");
+            var preset = store.Load("Default");
+            preset.Opacity = .73;
+            store.Save(preset);
+            var pubg = store.Load("TslGame.exe");
+            Check(pubg.Opacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
+            pubg.Color = "#1234EF";
+            pubg.Thickness = 9;
+            pubg.DotSize = 0;
+            pubg.Reach = Reach.Game;
+            pubg.OffsetY = -13;
+            store.Save(pubg);
+            var loaded = store.Load("tslgame.EXE");
+            Check(loaded.Thickness == 9 && loaded.Reach == Reach.Game && loaded.Color == "#1234EF"
+                && loaded.DotSize == 0 && loaded.OffsetY == -13, "round trip");
+            Check(store.Load("other.exe").Thickness == 2, "separate game profiles");
+            File.WriteAllText(store.FilePath, "broken");
+            bool rejected = false;
+            try { store.Save(preset); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && File.ReadAllText(store.FilePath) == "broken", "preserve malformed config");
+        }
+        finally { Directory.Delete(root, true); }
+        Console.WriteLine(count + " checks passed");
+    }
+}

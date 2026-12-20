@@ -112,7 +112,7 @@ namespace External_Crosshair_Overlay
             if (item == null) return;
             if (item.Handle != IntPtr.Zero && !item.Alive)
             {
-                Status.Text = "종료된 게임이야. 목록을 새로 고쳐줘.";
+                Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
                 return;
             }
             LoadProfile(item.Handle == IntPtr.Zero ? null : item);
@@ -146,7 +146,7 @@ namespace External_Crosshair_Overlay
             Hex.Text = value.Color;
             SelectMatchingColor();
             picture = null;
-            if (!string.IsNullOrWhiteSpace(value.Image)) ReadImage(value.Image);
+            if (!string.IsNullOrWhiteSpace(value.Image) && !ReadImage(value.Image)) value.Image = "";
             loading = false;
             Apply();
             Status.Text = target == null ? "새 게임은 기본 설정을 사용합니다." : "게임별 설정을 사용합니다.";

@@ -12,18 +12,21 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
       - name: Build WPF release
         run: msbuild CrossHair_Overlay_Test.sln /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+      - name: Test profiles, input, WPF startup and rendering
+        timeout-minutes: 2
+        run: ./tests/windows.ps1
       - name: Package portable files
         run: |
           New-Item -Type Directory portable
-          Copy-Item CrossHair_Overlay_Test/bin/x64/Release/*.exe portable
+          Copy-Item CrossHair_Overlay_Test/bin/x64/Release/ExternalCrosshairOverlay.exe portable
           Copy-Item LICENSE,Readme.md portable
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ExternalCrosshairOverlay-win-x64
           path: portable/

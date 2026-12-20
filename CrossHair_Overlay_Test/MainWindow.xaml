@@ -84,9 +84,11 @@
                                 <RowDefinition Height="29"/><RowDefinition Height="29"/>
                                 <RowDefinition Height="29"/><RowDefinition Height="29"/>
                             </Grid.RowDefinitions>
-                            <TextBlock Text="한쪽 길이"/>
+                            <TextBlock Text="한쪽 길이 (px)"/>
                             <Slider Grid.Column="1" x:Name="Arm" Minimum="1" Maximum="4096" LargeChange="10"/>
-                            <TextBlock Grid.Column="2" TextAlignment="Right" Text="{Binding ElementName=Arm,Path=Value,StringFormat={}{0:0} px}"/>
+                            <TextBox Grid.Column="2" Margin="6,2,0,2" TextAlignment="Right" VerticalContentAlignment="Center"
+                                     IsEnabled="{Binding ElementName=Arm,Path=IsEnabled}" ToolTip="1–4096 px"
+                                     Text="{Binding ElementName=Arm,Path=Value,Mode=TwoWay,UpdateSourceTrigger=LostFocus}"/>
                             <TextBlock Grid.Row="1" Text="두께"/>
                             <Slider Grid.Row="1" Grid.Column="1" x:Name="Weight" Minimum="1" Maximum="24"/>
                             <TextBlock Grid.Row="1" Grid.Column="2" TextAlignment="Right" Text="{Binding ElementName=Weight,Path=Value,StringFormat={}{0:0} px}"/>

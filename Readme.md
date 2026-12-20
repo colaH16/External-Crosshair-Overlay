@@ -1,36 +1,43 @@
-### This program is based on [gmastergreatee](https://github.com/gmastergreatee)/[ExternalCrosshairOverlay](https://github.com/gmastergreatee/ExternalCrosshairOverlay.)
+# External Crosshair Overlay
 
-#### modded Features
-Mouse hook is added for added function.
-- [x] Crosshair disappears while holding down the right mouse button.
-- [x] Disappears while holding down mouse button 5 button.
+Windows x64용 WPF 크로스헤어입니다. [gmastergreatee의 원본](https://github.com/gmastergreatee/ExternalCrosshairOverlay)을 기반으로 한 colaH16 포크입니다. .NET Framework 4.8 이상이 필요합니다.
 
-# Original Readme
+## 시작하기
 
-## External Crosshair Overlay
-Credits : gmastergreatee
+1. 압축을 쓰기 가능한 폴더에 풀고 `ExternalCrosshairOverlay.exe`를 실행합니다.
+2. 게임 실행 후 **새로 고침**을 누르고 게임을 골라 **연결**합니다. 게임이 없을 때는 기본 설정을 편집할 수 있습니다.
+3. **설정 저장**을 누르면 현재 프로필이 저장됩니다. 저장하지 않은 변경은 다른 프로필을 불러올 때 사라집니다.
 
-Simple external crosshair overlay, requires .Net v4.5
+게임 화면 중앙을 기준으로 표시합니다. **모니터 끝까지**는 선택한 게임이 있는 모니터의 네 변까지 선을 연장합니다. 창 밖으로 선이 나가는 걸 원치 않으면 **게임 화면 끝까지**를 선택하세요. **직접 지정**에서는 한쪽 선의 길이를 1–4096 px로 조절합니다. 숫자 입력 후 Tab을 누르면 적용됩니다.
 
-In some games like CSGO, this will work on fullscreen-windowed/windowed mode only.
-Whereas in games like UT2004, all display modes will be supported.
+- 초기값은 바이올렛 `#C020FF`, 선 두께 2 px, 점 4 px, 여백 6 px, 검정 외곽선 1 px, 불투명도 85%입니다.
+- 두께는 외곽선을 제외한 색상 부분입니다. 가운데 점은 0 px로 끌 수 있습니다. 여백은 점 가장자리부터 선 시작점까지이며 외곽선이 일부를 차지합니다.
+- 두께와 점을 짝수로 맞추면 3440×1440에서 중심 경계 양쪽에 같은 수의 픽셀이 놓입니다. 홀수는 오른쪽과 아래쪽에 한 픽셀이 더 놓입니다.
+- 미리보기에는 위치 오프셋이 적용되지 않습니다. 사용자 이미지 모드에서는 배율과 불투명도를 조절합니다.
+- 일반 창 또는 테두리 없는 창에서 사용하세요. 독점 전체 화면이나 게임이 외부 오버레이를 차단하는 환경에서는 보이지 않을 수 있습니다. 게임별 사용 규정을 확인하세요.
 
-## Features
+## 입력과 위치
 
-- [x] custom sized crosshair
-- [x] choose crosshair color(for primary crosshair only)
-- [x] change crosshair transparency
-- [x] display crosshair on selected process
-- [x] entirely in C# (no DirectX dependencies)
-- [x] supports custom crosshair option(png/jpeg images - other formats experimental)
-- [x] set the crosshair offset manually(__Hotkey : "-"(Minus key) [Movement: Arrows/WASD]__)
-- [x] saving of configuration based on the target game
-- [x] toggle display of crosshair while in-game using "=" key
-- [x] DPI aware
+우클릭, 마우스 4번 또는 5번 중 하나라도 누르고 있으면 숨깁니다. 마지막 버튼을 놓으면 수동 표시 상태와 지정한 불투명도로 돌아갑니다.
 
-#### Note : Configs are stored at `%APPDATA%\CrosshairOverlay` folder. Delete files to hard-reset the config.
+게임에 포커스가 있을 때 `=`는 표시 전환, `-`는 위치 조정 모드입니다. 조정 중에는 방향키로 1 px, WASD로 10 px씩 이동합니다. 다시 `-`를 눌러 종료하세요. 이 키들은 게임으로도 전달됩니다.
 
-### Notice (16 Jan, 2019)
-__ECO__ was developed as a prototype. Therefore, there will be no further enhancements to the app __AFTER__ milestone 0.2.2 is reached.
+입력은 Windows Raw Input으로 받습니다. 게임 창의 위치와 최소화 여부를 확인하는 100 ms 타이머는 클릭을 처리하지 않습니다. 이 앱은 게임 프로세스에 코드를 삽입하지 않습니다.
 
-__Feature requests are still welcome.__
+## 설정 파일
+
+- 일반 실행 시 EXE 옆에 같은 이름의 `.conf` 파일이 만들어집니다. 예를 들어 `ECO.exe`로 이름을 바꾸면 `ECO.conf`를 사용합니다.
+- `ExternalCrosshairOverlay.exe --documents`로 실행하면 Windows 문서 폴더의 `CrosshairOverlay` 하위 폴더를 사용합니다. OneDrive에서 문서 폴더를 백업하는 경우 이 파일도 동기화됩니다. 두 위치는 독립적이며 실행할 때마다 같은 옵션을 사용해야 합니다.
+- 파일은 XML이며 기본 설정과 게임 EXE 이름별 프로필을 함께 보관합니다. 실제 경로는 설정 창 하단에 표시됩니다. 이미지 파일은 경로만 저장합니다.
+- 이전 버전의 `%APPDATA%\CrosshairOverlay\*.eoc`는 읽거나 삭제하지 않습니다. 처음에는 새 프로필을 저장하세요.
+
+## Build and test
+
+With Visual Studio 2022 Build Tools, the .NET desktop build workload and the .NET Framework 4.8 targeting pack, run these commands from Developer PowerShell at the repository root.
+
+```powershell
+msbuild CrossHair_Overlay_Test.sln /p:Configuration=Release /p:Platform=x64
+./tests/windows.ps1
+```
+
+The executable is in `CrossHair_Overlay_Test/bin/x64/Release/`. GitHub Actions packages the application, this guide and the MIT license. Tests cover input state, geometry, profile persistence, WPF startup, overlay positioning and 3440×1440 rasterization. Actual game compatibility and input-to-display latency require hardware testing.
