@@ -91,7 +91,7 @@
                                VerticalAlignment="Top" HorizontalAlignment="Left" Padding="7,3" Margin="8" FontSize="11"/>
                 </Grid>
         </StackPanel>
-        <TabControl x:Name="Pages" Background="{x:Null}" BorderThickness="0" Padding="0,10,0,0">
+        <TabControl x:Name="Pages" SelectionChanged="LeaveInputTab" Background="{x:Null}" BorderThickness="0" Padding="0,10,0,0">
           <TabItem Header="모양">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
@@ -249,7 +249,7 @@
               </StackPanel>
             </ScrollViewer>
           </TabItem>
-          <TabItem Header="입력" x:Name="InputTab" Unselected="LeaveInputTab">
+          <TabItem Header="입력" x:Name="InputTab">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
                 <Border Style="{StaticResource Card}">

@@ -46,7 +46,7 @@ namespace External_Crosshair_Overlay
 
         void LeaveInputTab(object sender, RoutedEventArgs e)
         {
-            if (e.OriginalSource == InputTab && testing != null) SetTestMode(false);
+            if (e.OriginalSource == Pages && testing != null && !InputTab.IsSelected) SetTestMode(false);
         }
 
         void SetTestMode(bool enable)
