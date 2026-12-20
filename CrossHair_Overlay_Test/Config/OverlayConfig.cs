@@ -34,10 +34,14 @@ namespace External_Crosshair_Overlay.Config
         public int DotOutlineThickness { get; set; } = 1;
         public string OutlineColor { get; set; } = "#000000";
         public string DotOutlineColor { get; set; } = "#000000";
-        // A missing dot color inherits the original profile's color until first edit.
+        // A missing dot color inherits the original profile's color at load time.
         string dotColor;
         public string DotColor { get => dotColor ?? Color; set => dotColor = value; }
         public string Color { get; set; } = "#C020FF";
+        // Persist the original dot pair even while the editor and renderer follow the arms.
+        public bool LinkDotColors { get; set; }
+        [XmlIgnore] public string EffectiveDotColor => LinkDotColors ? Color : DotColor;
+        [XmlIgnore] public string EffectiveDotOutlineColor => LinkDotColors ? OutlineColor : DotOutlineColor;
         public bool HideOnRightClick { get; set; } = true;
         public double Opacity { get; set; } = 0.85;
         public string Image { get; set; } = "";
@@ -57,7 +61,8 @@ namespace External_Crosshair_Overlay.Config
             Gap = Math.Max(0, Math.Min(100, Gap));
             DotSize = Math.Max(0, Math.Min(32, DotSize));
             if (!ValidColor(Color)) Color = "#C020FF";
-            if (!ValidColor(DotColor)) DotColor = Color;
+            // Resolve the legacy fallback before the line color can change.
+            DotColor = ValidColor(DotColor) ? DotColor : Color;
             if (!ValidColor(OutlineColor)) OutlineColor = "#000000";
             if (!ValidColor(DotOutlineColor)) DotOutlineColor = "#000000";
             OutlineThickness = Math.Max(0, Math.Min(MaxOutline, OutlineThickness));

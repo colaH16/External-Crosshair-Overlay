@@ -45,7 +45,8 @@ class WindowsSmoke
         try
         {
             var store = new ConfigSaver(Path.Combine(root, "test.exe"), false);
-            store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7 });
+            store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7, LinkDotColors = true,
+                DotColor = "#00ABCD", DotOutlineColor = "#765432" });
             store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9 });
             main.GetType().GetField("store", fields).SetValue(main, store);
             var prompt = main.GetType().GetField("askBeforeLeaving", fields);
@@ -65,6 +66,15 @@ class WindowsSmoke
             if (weight.Value != 7 || prompts != 1 || list.SelectedIndex != 1 ||
                 main.GetType().GetField("target", fields).GetValue(main) != null)
                 throw new Exception("Offline profile should not connect to a window");
+            // AC-010: reopen a linked profile, then unlock its own saved colors.
+            var link = (CheckBox)main.FindName("LinkDotColors");
+            var fill = (ColorField)main.FindName("DotFill");
+            var edge = (ColorField)main.FindName("DotEdge");
+            if (link.IsChecked != true || fill.IsEnabled || edge.IsEnabled ||
+                fill.Value != "#C020FF" || edge.Value != "#000000") throw new Exception("Reload link");
+            link.IsChecked = false;
+            if (fill.Value != "#00ABCD" || edge.Value != "#765432") throw new Exception("Reload original colors");
+            Console.WriteLine("PASS linked profile reopens and restores hidden pair");
             weight.Value = 13;
             Click(main, "RefreshTargets");
             Click(main, "OpenTarget");
@@ -182,20 +192,32 @@ class WindowsSmoke
         ((Slider)main.FindName("DotBorder")).Value = 3;
         ((ComboBox)dot.FindName("Colors")).SelectedIndex = 4;
         rim.Value = "#ABCDEF";
-        Click(main, "MatchDotButton");
-        if (rim.Value != "#000000" || line.Value != "#C020FF" || edge.Value != "#000000")
-            throw new Exception("Dot-only color match");
+        // AC-010: live color linking, independent dimensions, edit lock and restoration.
+        var link = (CheckBox)main.FindName("LinkDotColors");
+        if (link.IsChecked != false || dot.Value != "#000000" || !dot.IsEnabled || !rim.IsEnabled)
+            throw new Exception("Independent color defaults");
+        link.IsChecked = true;
+        if (dot.IsEnabled || rim.IsEnabled || dot.Value != line.Value || rim.Value != edge.Value)
+            throw new Exception("Linked controls");
         line.Value = "#123456";
-        Click(main, "MatchLineButton");
-        if (edge.Value != "#123456" || dot.Value != "#000000") throw new Exception("Line-only color match");
         edge.Value = "#789ABC";
-        Click(main, "CopyButton");
-        if (dot.Value != line.Value || rim.Value != edge.Value ||
-            ((Slider)main.FindName("DotBorder")).Value != 3 || ((Slider)main.FindName("LineBorder")).Value != 1)
-            throw new Exception("Independent thickness while copying colors");
+        if (dot.Value != line.Value || rim.Value != edge.Value || settings.DotColor != "#000000" ||
+            settings.DotOutlineColor != "#ABCDEF" || !settings.LinkDotColors)
+            throw new Exception("Lost stored colors when changing linked colors");
+        line.Value = "#AABB11";
+        edge.Value = "#002233";
+        lineOutline.IsChecked = false;
+        if (dot.Value != "#AABB11" || rim.Value != "#002233" || !settings.ShowDotOutline ||
+            settings.DotOutlineThickness != 3 || settings.OutlineThickness != 1)
+            throw new Exception("Color link must not affect outline size or visibility");
+        link.IsChecked = false;
+        if (settings.LinkDotColors || !dot.IsEnabled || !rim.IsEnabled ||
+            dot.Value != "#000000" || rim.Value != "#ABCDEF" || line.Value != "#AABB11")
+            throw new Exception("Independent colors not restored");
         dot.Value = "#GG";
-        if (((Button)main.FindName("MatchDotButton")).IsEnabled) throw new Exception("Invalid HEX");
-        Console.WriteLine("PASS color buttons, presets and validation");
+        if (link.IsEnabled) throw new Exception("Incomplete HEX must not be replaced");
+        dot.Value = "#000000";
+        Console.WriteLine("PASS live color link, lock, restoration and validation");
 
         var overlay = new OverlayCrosshair();
         var sight = (Reticle)overlay.FindName("Sight");
@@ -230,6 +252,20 @@ class WindowsSmoke
             pixels[center+7] != red || pixels[center+8] != violet || pixels[center+20+2*3440] != red ||
             pixels[center+20+3*3440] != 0) throw new Exception("Independent outline pixels");
         Console.WriteLine("PASS four separate colors and two outline widths");
+        // AC-010: the actual raster follows the two line colors even when all arms are off.
+        config.LinkDotColors = true;
+        config.ShowLineOutline = false;
+        pixels = Draw(config);
+        if (pixels[center + 2] != red || pixels[center + 6] != 0 || pixels[center + 8] != violet)
+            throw new Exception("Independent dot outline with line outline disabled");
+        config.ShowLineOutline = true;
+        config.ShowLeftArm = config.ShowRightArm = config.ShowTopArm = config.ShowBottomArm = false;
+        pixels = Draw(config);
+        if (pixels[center] != violet || pixels[center + 2] != red || pixels[center + 8] != 0)
+            throw new Exception("Linked fill and outline pixels");
+        config.LinkDotColors = false;
+        config.ShowLeftArm = config.ShowRightArm = config.ShowTopArm = config.ShowBottomArm = true;
+        Console.WriteLine("PASS rendered linked dot colors with arms off");
         config.OutlineThickness = 0;
         config.Gap = 0;
         pixels = Draw(config);

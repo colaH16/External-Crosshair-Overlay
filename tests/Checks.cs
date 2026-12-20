@@ -93,6 +93,26 @@ class Checks
             Check(store.FilePath == Path.Combine(root, "My Overlay.conf"), "portable name");
             // AC-043: only actual saved profiles, never a synthesized fallback.
             Check(store.SavedGames().Length == 0, "new store has no saved games");
+            // AC-010: the linked rendering pair must never replace the independent pair.
+            var linked = new OverlayConfig { Game = "Linked.exe", LinkDotColors = true,
+                Color = "#FF00FF", OutlineColor = "#003366", DotColor = "#000000", DotOutlineColor = "#AABBCC" };
+            var testColors = new ConfigSaver(Path.Combine(root, "colors.exe"), false);
+            testColors.Save(linked);
+            var reopened = testColors.Load("Linked.exe", true);
+            Check(reopened.LinkDotColors && reopened.EffectiveDotColor == "#FF00FF"
+                && reopened.EffectiveDotOutlineColor == "#003366"
+                && !testColors.Load("Other.exe").LinkDotColors, "persist linked colors per game");
+            reopened.Color = "#333333";
+            reopened.OutlineColor = "#444444";
+            testColors.Save(reopened);
+            reopened = testColors.Load("Linked.exe", true);
+            Check(reopened.EffectiveDotColor == "#333333" && reopened.EffectiveDotOutlineColor == "#444444"
+                && reopened.DotColor == "#000000" && reopened.DotOutlineColor == "#AABBCC"
+                && !File.ReadAllText(testColors.FilePath).Contains("EffectiveDot"), "independent colors survive linked save");
+            reopened.LinkDotColors = false;
+            Check(reopened.EffectiveDotColor == "#000000" && reopened.EffectiveDotOutlineColor == "#AABBCC",
+                "unlink restores both original colors");
+
             var preset = store.Load("Default");
             preset.Opacity = .73;
             store.Save(preset);
@@ -150,6 +170,9 @@ class Checks
             Check(old.HideOnRightClick, "legacy right-click default");
             Check(old.DotColor == "#00ABCD" && old.OutlineThickness == 0 && old.DotOutlineThickness == 0,
                 "legacy outlines off");
+            // AC-010, AC-032: a missing dot fill inherits just once on load.
+            old.Color = "#123456";
+            Check(!old.LinkDotColors && old.DotColor == "#00ABCD", "legacy dot remains independent");
             old.DotColor = "#000000";
             store.Save(old);
             var other = store.Load("Other.exe");

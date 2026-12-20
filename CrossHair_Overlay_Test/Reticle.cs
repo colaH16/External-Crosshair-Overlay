@@ -78,8 +78,8 @@ namespace External_Crosshair_Overlay
                 {
                     if (!b.IsDot) { Paint(dc, b, fill); continue; }
                     if (config.ShowDotOutline && config.DotOutlineThickness > 0)
-                        Paint(dc, b, BrushFor(config.DotOutlineColor), config.DotOutlineThickness);
-                    Paint(dc, b, BrushFor(config.DotColor));
+                        Paint(dc, b, BrushFor(config.EffectiveDotOutlineColor), config.DotOutlineThickness);
+                    Paint(dc, b, BrushFor(config.EffectiveDotColor));
                 }
             }
             dc.Pop();

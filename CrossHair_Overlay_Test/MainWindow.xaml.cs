@@ -255,8 +255,9 @@ namespace External_Crosshair_Overlay
             DotBorder.Value = value.DotOutlineThickness;
             LineFill.Value = value.Color;
             LineEdge.Value = value.OutlineColor;
-            DotFill.Value = value.DotColor;
-            DotEdge.Value = value.DotOutlineColor;
+            LinkDotColors.IsChecked = value.LinkDotColors;
+            DotFill.Value = value.EffectiveDotColor;
+            DotEdge.Value = value.EffectiveDotOutlineColor;
             picture = null;
             // A profile opened offline may point at an unmounted drive.
             if (!string.IsNullOrWhiteSpace(value.Image)) ReadImage(value.Image);
@@ -284,13 +285,30 @@ namespace External_Crosshair_Overlay
         void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
         void Changed(object sender, RoutedEventArgs e) => Apply();
 
-        void MatchLine(object sender, RoutedEventArgs e) => LineEdge.Value = LineFill.Value;
-        void MatchDot(object sender, RoutedEventArgs e) => DotEdge.Value = DotFill.Value;
-
-        void CopyLineColors(object sender, RoutedEventArgs e)
+        void UpdateDotColors()
         {
-            DotFill.Value = LineFill.Value;
-            DotEdge.Value = LineEdge.Value;
+            bool linked = LinkDotColors.IsChecked == true;
+            bool unlinking = config.LinkDotColors && !linked;
+            config.LinkDotColors = linked;
+            DotFill.IsEnabled = DotEdge.IsEnabled = !linked;
+            if (linked || unlinking)
+            {
+                // Updating the HEX controls raises ValueChanged. Do not write the
+                // displayed pair back to the saved pair, including during unlink.
+                loading = true;
+                try
+                {
+                    DotFill.Value = config.EffectiveDotColor;
+                    DotEdge.Value = config.EffectiveDotOutlineColor;
+                }
+                finally { loading = false; }
+            }
+            else
+            {
+                if (DotFill.Valid) config.DotColor = DotFill.Value;
+                if (DotEdge.Valid) config.DotOutlineColor = DotEdge.Value;
+            }
+            LinkDotColors.IsEnabled = linked || (DotFill.Valid && DotEdge.Valid);
         }
 
         bool ColorsValid => LineFill.Valid && LineEdge.Valid && DotFill.Valid && DotEdge.Valid;
@@ -313,11 +331,7 @@ namespace External_Crosshair_Overlay
             config.DotOutlineThickness = (int)DotBorder.Value;
             if (LineFill.Valid) config.Color = LineFill.Value;
             if (LineEdge.Valid) config.OutlineColor = LineEdge.Value;
-            if (DotFill.Valid) config.DotColor = DotFill.Value;
-            if (DotEdge.Valid) config.DotOutlineColor = DotEdge.Value;
-            MatchLineButton.IsEnabled = LineFill.Valid;
-            MatchDotButton.IsEnabled = DotFill.Valid;
-            CopyButton.IsEnabled = LineFill.Valid && LineEdge.Valid;
+            UpdateDotColors();
             config.HideOnRightClick = HideOnRightClick.IsChecked == true;
             state.HideOnRightClick = config.HideOnRightClick;
             config.Opacity = Alpha.Value / 100;

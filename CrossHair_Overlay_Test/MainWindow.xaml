@@ -111,8 +111,6 @@
                         </DockPanel>
                         <Separator Margin="0,6"/>
                         <DockPanel Margin="0,0,0,3">
-                            <Button x:Name="MatchLineButton" DockPanel.Dock="Right" Content="안팎 색 통일"
-                                    Click="MatchLine" ToolTip="선의 내부 색을 선 외곽선에 복사" Padding="9,3"/>
                             <TextBlock Width="100" Text="십자선" FontWeight="SemiBold" Foreground="#5032AD"/>
                             <UniformGrid Rows="1" Columns="5" MaxWidth="330" HorizontalAlignment="Left">
                                 <CheckBox x:Name="ShowTopArm" Content="위" ToolTip="위쪽 막대 표시" Style="{StaticResource PartToggle}"/>
@@ -140,10 +138,9 @@
                         </DockPanel>
                         <Separator Margin="0,6"/>
                         <DockPanel Margin="0,0,0,3">
-                            <Button x:Name="MatchDotButton" DockPanel.Dock="Right" Content="안팎 색 통일"
-                                    Click="MatchDot" ToolTip="점의 내부 색을 점 외곽선에 복사" Padding="9,3"/>
-                            <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="십자선 색 가져오기"
-                                    Click="CopyLineColors" ToolTip="선의 내부 색과 외곽선 색을 점에 각각 복사" Padding="9,3"/>
+                            <CheckBox x:Name="LinkDotColors" Content="십자선과 점 색상 통일" DockPanel.Dock="Right"
+                                      Style="{StaticResource PartToggle}" Margin="12,0,0,0"
+                                      ToolTip="십자선의 내부색과 외곽색을 따라갑니다. 해제하면 원래 점 색으로 돌아갑니다."/>
                             <TextBlock Width="100" Text="중앙 점" FontWeight="SemiBold" Foreground="#5032AD"/>
                             <CheckBox x:Name="ShowDotOutline" Content="외곽" ToolTip="점 외곽선 표시 · 두께 0 px이면 숨김" Style="{StaticResource PartToggle}"/>
                         </DockPanel>
