@@ -18,7 +18,6 @@ class WindowsSmoke
     [STAThread]
     static void Main()
     {
-        Application.ResourceAssembly = typeof(ECO_MainGUI).Assembly;
         var app = new Application();
         var main = new ECO_MainGUI();
         main.Show();
