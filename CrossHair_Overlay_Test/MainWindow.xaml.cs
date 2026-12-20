@@ -131,6 +131,12 @@ namespace External_Crosshair_Overlay
             Weight.Value = value.Thickness;
             Gap.Value = value.Gap;
             Dot.Value = value.DotSize;
+            ShowLeftArm.IsChecked = value.ShowLeftArm;
+            ShowRightArm.IsChecked = value.ShowRightArm;
+            ShowTopArm.IsChecked = value.ShowTopArm;
+            ShowBottomArm.IsChecked = value.ShowBottomArm;
+            ShowLineOutline.IsChecked = value.ShowLineOutline;
+            ShowDotOutline.IsChecked = value.ShowDotOutline;
             Alpha.Value = value.Opacity * 100;
             HideOnRightClick.IsChecked = value.HideOnRightClick;
             Scale.Value = value.ImageScale * 100;
@@ -181,6 +187,12 @@ namespace External_Crosshair_Overlay
             config.Thickness = (int)Weight.Value;
             config.Gap = (int)Gap.Value;
             config.DotSize = (int)Dot.Value;
+            config.ShowLeftArm = ShowLeftArm.IsChecked == true;
+            config.ShowRightArm = ShowRightArm.IsChecked == true;
+            config.ShowTopArm = ShowTopArm.IsChecked == true;
+            config.ShowBottomArm = ShowBottomArm.IsChecked == true;
+            config.ShowLineOutline = ShowLineOutline.IsChecked == true;
+            config.ShowDotOutline = ShowDotOutline.IsChecked == true;
             config.OutlineThickness = (int)LineBorder.Value;
             config.DotOutlineThickness = (int)DotBorder.Value;
             if (LineFill.Valid) config.Color = LineFill.Value;

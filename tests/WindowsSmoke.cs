@@ -68,6 +68,20 @@ class WindowsSmoke
         state.Buttons(8);
         Console.WriteLine("PASS right-click checkbox updates live state and profile");
 
+        // AC-013: each checkbox updates the live profile independently.
+        var top = (CheckBox)main.FindName("ShowTopArm");
+        var lineOutline = (CheckBox)main.FindName("ShowLineOutline");
+        var dotOutline = (CheckBox)main.FindName("ShowDotOutline");
+        top.IsChecked = lineOutline.IsChecked = false;
+        if (settings.ShowTopArm || settings.ShowLineOutline || !settings.ShowLeftArm ||
+            !settings.ShowRightArm || !settings.ShowBottomArm || !settings.ShowDotOutline ||
+            settings.OutlineThickness != 1) throw new Exception("Direction and edge switches");
+        dotOutline.IsChecked = false;
+        if (settings.ShowDotOutline || settings.DotOutlineThickness != 1)
+            throw new Exception("Dot outline switch");
+        dotOutline.IsChecked = lineOutline.IsChecked = top.IsChecked = true;
+        Console.WriteLine("PASS live direction and outline switches");
+
         var line = (ColorField)main.FindName("LineFill");
         var edge = (ColorField)main.FindName("LineEdge");
         var dot = (ColorField)main.FindName("DotFill");
@@ -135,6 +149,23 @@ class WindowsSmoke
         if (pixels[center] != 0 || pixels[center+3] != 0 || pixels[center+4] != red)
             throw new Exception("Hidden dot must leave no border");
         Console.WriteLine("PASS overlap and hidden outlines");
+        // AC-013: removed components must not leave a colored border behind.
+        config = new OverlayConfig { Opacity = 1, ShowTopArm = false };
+        pixels = Draw(config);
+        if (pixels[1720] != 0 || pixels[1718] != 0 || pixels[center - 20] != violet ||
+            pixels[center + 20] != violet || pixels[center + 20*3440] != violet ||
+            pixels[center + 20 + 3440] != black) throw new Exception("T shape");
+        config.ShowLineOutline = false;
+        pixels = Draw(config);
+        if (pixels[center + 20 + 3440] != 0 || pixels[center + 2] != black)
+            throw new Exception("Line outline only off");
+        config.ShowLeftArm = config.ShowRightArm = config.ShowBottomArm = false;
+        config.ShowDotOutline = false;
+        config.ShowLineOutline = true;
+        pixels = Draw(config);
+        if (Array.FindAll(pixels, x => x != 0).Length != 16 || pixels[center] != violet)
+            throw new Exception("Dot alone");
+        Console.WriteLine("PASS T shape, dot only and independent outlines");
         main.Close();
         app.Shutdown();
     }

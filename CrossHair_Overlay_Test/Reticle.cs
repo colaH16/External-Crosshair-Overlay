@@ -67,7 +67,7 @@ namespace External_Crosshair_Overlay
             {
                 var parts = CrosshairLayout.Parts(config, w, h, cx, cy).ToArray();
                 var fill = BrushFor(config.Color);
-                if (config.OutlineThickness > 0)
+                if (config.ShowLineOutline && config.OutlineThickness > 0)
                 {
                     var border = BrushFor(config.OutlineColor);
                     foreach (var b in parts)
@@ -77,7 +77,7 @@ namespace External_Crosshair_Overlay
                 foreach (var b in parts)
                 {
                     if (!b.IsDot) { Paint(dc, b, fill); continue; }
-                    if (config.DotOutlineThickness > 0)
+                    if (config.ShowDotOutline && config.DotOutlineThickness > 0)
                         Paint(dc, b, BrushFor(config.DotOutlineColor), config.DotOutlineThickness);
                     Paint(dc, b, BrushFor(config.DotColor));
                 }

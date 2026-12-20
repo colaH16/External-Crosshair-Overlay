@@ -34,6 +34,24 @@ class Checks
         parts = CrosshairLayout.Parts(c, 1280, 720, 640, 360).ToArray();
         Check(parts[0].Height == 3 && parts[0].Width == 10 && parts[1].X == 646, "no dot and fixed gap");
 
+        // AC-013: every subset of arms keeps the same coordinates in every reach mode.
+        bool armsMatch = true;
+        foreach (Reach reach in Enum.GetValues(typeof(Reach)))
+        {
+            var options = new OverlayConfig { Reach = reach };
+            var all = CrosshairLayout.Parts(options, 3440, 1440, 1579, 601).ToArray();
+            for (int mask = 0; mask < 16; mask++)
+            {
+                options.ShowLeftArm = (mask & 1) != 0;
+                options.ShowRightArm = (mask & 2) != 0;
+                options.ShowTopArm = (mask & 4) != 0;
+                options.ShowBottomArm = (mask & 8) != 0;
+                var expected = all.Where((part, index) => part.IsDot || (mask & (1 << index)) != 0);
+                armsMatch &= CrosshairLayout.Parts(options, 3440, 1440, 1579, 601).SequenceEqual(expected);
+            }
+        }
+        Check(armsMatch, "48 arm combinations across fixed, game and monitor reach");
+
         var state = new InputState();
         state.Buttons(4);
         Check(!state.Visible, "right down");
@@ -80,6 +98,8 @@ class Checks
             Check(pubg.Opacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
             pubg.Color = "#1234EF";
             pubg.HideOnRightClick = false;
+            pubg.ShowTopArm = pubg.ShowLeftArm = false;
+            pubg.ShowLineOutline = pubg.ShowDotOutline = false;
             pubg.Thickness = 9;
             pubg.OutlineThickness = 3;
             pubg.DotOutlineThickness = 0;
@@ -91,6 +111,10 @@ class Checks
             pubg.OffsetY = -13;
             store.Save(pubg);
             var loaded = store.Load("tslgame.EXE");
+            // AC-013, AC-031: toggling a border never zeroes its thickness.
+            Check(!loaded.ShowTopArm && !loaded.ShowLeftArm && loaded.ShowRightArm && loaded.ShowBottomArm
+                && !loaded.ShowLineOutline && !loaded.ShowDotOutline && loaded.OutlineThickness == 3
+                && store.Load("other.exe").ShowTopArm, "per-game component switches");
             Check(!loaded.HideOnRightClick && store.Load("other.exe").HideOnRightClick, "per-game right-click option");
             Check(loaded.Thickness == 9 && loaded.Reach == Reach.Game && loaded.Color == "#1234EF"
                 && loaded.DotSize == 0 && loaded.OffsetY == -13, "round trip");
@@ -104,6 +128,9 @@ class Checks
                 "<OverlayConfig Game='Other.exe'><Outline>true</Outline><Color>#AA0099</Color></OverlayConfig>" +
                 "</ArrayOfOverlayConfig>");
             var old = store.Load("Default");
+            // AC-032: absent switches default on, while legacy zero widths stay invisible.
+            Check(old.ShowTopArm && old.ShowBottomArm && old.ShowLeftArm && old.ShowRightArm &&
+                old.ShowLineOutline && old.ShowDotOutline, "legacy component defaults");
             Check(old.HideOnRightClick, "legacy right-click default");
             Check(old.DotColor == "#00ABCD" && old.OutlineThickness == 0 && old.DotOutlineThickness == 0,
                 "legacy outlines off");

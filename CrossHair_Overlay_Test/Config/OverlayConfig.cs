@@ -14,6 +14,12 @@ namespace External_Crosshair_Overlay.Config
         public int Length { get; set; } = 24;
         public int Gap { get; set; } = 6;
         public int DotSize { get; set; } = 4;
+        public bool ShowLeftArm { get; set; } = true;
+        public bool ShowRightArm { get; set; } = true;
+        public bool ShowTopArm { get; set; } = true;
+        public bool ShowBottomArm { get; set; } = true;
+        public bool ShowLineOutline { get; set; } = true;
+        public bool ShowDotOutline { get; set; } = true;
         // Old .conf files stored one switch for both 1 px black outlines.
         [XmlElement("Outline")]
         public bool LegacyOutline

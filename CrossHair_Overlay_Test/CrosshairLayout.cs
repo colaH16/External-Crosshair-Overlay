@@ -28,10 +28,10 @@ namespace External_Crosshair_Overlay
             int r = fixedSize ? c.Length : Math.Max(0, width - right);
             int u = fixedSize ? c.Length : Math.Max(0, top);
             int d = fixedSize ? c.Length : Math.Max(0, height - bottom);
-            if (l > 0) yield return new Box(left - l, y, l, t);
-            if (r > 0) yield return new Box(right, y, r, t);
-            if (u > 0) yield return new Box(x, top - u, t, u);
-            if (d > 0) yield return new Box(x, bottom, t, d);
+            if (c.ShowLeftArm && l > 0) yield return new Box(left - l, y, l, t);
+            if (c.ShowRightArm && r > 0) yield return new Box(right, y, r, t);
+            if (c.ShowTopArm && u > 0) yield return new Box(x, top - u, t, u);
+            if (c.ShowBottomArm && d > 0) yield return new Box(x, bottom, t, d);
             if (dot > 0) yield return new Box(cx - dot / 2, cy - dot / 2, dot, dot, isDot: true);
         }
     }
