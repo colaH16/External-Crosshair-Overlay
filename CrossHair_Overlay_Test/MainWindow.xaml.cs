@@ -398,7 +398,7 @@ namespace External_Crosshair_Overlay
         void ForegroundChanged(IntPtr hwnd)
         {
             if (target == null || config == null) return;
-            bool next = hwnd == target.Handle;
+            bool next = hwnd == target.Handle && GetForegroundWindow() == target.Handle;
             if (next == focused) return;
             focused = next;
             if (focused)
@@ -415,6 +415,7 @@ namespace External_Crosshair_Overlay
             if (target == null || config == null) return;
             state.SyncButtons(RawInput.CurrentButtons());
             ApplyOutput();
+            Track();
             UpdateVisibility();
         }
 
@@ -617,8 +618,9 @@ namespace External_Crosshair_Overlay
                 if (key == minus) minusDown = false;
                 return;
             }
-            if (target == null || (!adjusting && key != plus && key != minus)
-                || GetForegroundWindow() != target.Handle) return;
+            if (target == null) return;
+            ForegroundChanged(GetForegroundWindow());
+            if (!focused || (!adjusting && key != plus && key != minus)) return;
             if (key == plus && !plusDown)
             {
                 plusDown = true;
