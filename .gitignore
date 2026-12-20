@@ -261,3 +261,6 @@ __pycache__/
 *.pyc
 # Local, per-game crosshair preferences
 *.conf
+
+# Private design documents (local symlink)
+docs/sdd
