@@ -17,6 +17,29 @@ namespace External_Crosshair_Overlay
 
     public static class CrosshairLayout
     {
+        // Sample coordinates relative to the center of the dot, in device pixels.
+        public enum Ink { Arms, Hole, Fill, Rim }
+
+        public static Ink DotSample(SightStyle style, double x, double y, int edge)
+        {
+            double radius = style.DotSize * 0.5;
+            if (style.Shape == DotShape.Diamond)
+            {
+                double d = Math.Abs(x) + Math.Abs(y);
+                return d <= radius ? Ink.Fill : d <= radius + edge ? Ink.Rim : Ink.Arms;
+            }
+            double squared = x * x + y * y;
+            if (squared > radius * radius)
+                return squared <= (radius + edge) * (radius + edge) ? Ink.Rim : Ink.Arms;
+            if (style.Shape == DotShape.Ring)
+            {
+                // Keep the requested thickness in the profile even on smaller dots.
+                double inner = radius - Math.Min(style.RingThickness, Math.Max(1, (style.DotSize - 1) / 2));
+                if (inner > 0 && squared < inner * inner) return Ink.Hole;
+            }
+            return Ink.Fill;
+        }
+
         public static IEnumerable<Box> Parts(SightStyle c, int width, int height, int cx, int cy)
         {
             int t = c.Thickness, dot = c.DotSize;
@@ -32,7 +55,7 @@ namespace External_Crosshair_Overlay
             if (c.ShowRightArm && r > 0) yield return new Box(right, y, r, t);
             if (c.ShowTopArm && u > 0) yield return new Box(x, top - u, t, u);
             if (c.ShowBottomArm && d > 0) yield return new Box(x, bottom, t, d);
-            if (dot > 0) yield return new Box(cx - dot / 2, cy - dot / 2, dot, dot, isDot: true);
+            if (dot > 0 && c.ShowDot) yield return new Box(cx - dot / 2, cy - dot / 2, dot, dot, isDot: true);
         }
     }
 

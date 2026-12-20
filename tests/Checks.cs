@@ -21,6 +21,23 @@ class Checks
         Check(parts.Length == 5 && parts[4].X == 1718 && parts[4].Y == 718 && parts[4].Width == 4, "center dot");
         Check(parts[0].X == 0 && parts[0].Width == 1712 && parts[1].X + parts[1].Width == 3440, "horizontal reach");
         Check(parts[2].Y == 0 && parts[2].Height == 712 && parts[3].Y + parts[3].Height == 1440, "vertical reach");
+        Check(c.ShowDot && !c.EffectiveAA && !c.DotAntialias.HasValue, "old square defaults");
+        c.ShowDot = false;
+        Check(CrosshairLayout.Parts(c, 3440, 1440, 1720, 720).SequenceEqual(parts.Take(4)), "dot switch keeps gap");
+        c.ShowDot = true;
+        var shape = new SightStyle { Shape = DotShape.Circle, DotSize = 4 };
+        Check(shape.EffectiveAA && CrosshairLayout.DotSample(shape, 1.5, 1.5, 0) == CrosshairLayout.Ink.Arms &&
+            CrosshairLayout.DotSample(shape, 1.25, 1.25, 0) == CrosshairLayout.Ink.Fill, "circle edge coverage");
+        shape.Shape = DotShape.Diamond;
+        Check(shape.EffectiveAA && CrosshairLayout.DotSample(shape, 1.25, 1.25, 1) == CrosshairLayout.Ink.Rim, "diamond");
+        shape.Shape = DotShape.Ring;
+        shape.DotSize = 10;
+        shape.RingThickness = 2;
+        Check(shape.EffectiveAA && CrosshairLayout.DotSample(shape, 2.9, 0, 3) == CrosshairLayout.Ink.Hole &&
+            CrosshairLayout.DotSample(shape, 3.1, 0, 3) == CrosshairLayout.Ink.Fill &&
+            CrosshairLayout.DotSample(shape, 6, 0, 3) == CrosshairLayout.Ink.Rim, "ring outside rim only");
+        shape.DotAntialias = false;
+        Check(!shape.Copy().EffectiveAA && shape.Copy().RingThickness == 2, "explicit AA priority in alternate");
         c.Thickness = 1;
         parts = CrosshairLayout.Parts(c, 3440, 1440, 1500, 501).ToArray();
         Check(parts[0].Width == 1492 && parts[1].Width == 1932 && parts[1].Height == 1, "off-center monitor");
@@ -157,6 +174,11 @@ class Checks
             Check(fresh.LineOpacity == .85 && fresh.Alternate.DotOpacity == .85 &&
                 fresh.Alternate.LineOpacity == .25, "independent opacity defaults");
 
+            var shapes = new ConfigSaver(Path.Combine(root, "Shapes.exe"), false);
+            shapes.Save(new OverlayConfig { ShowDot = false, Alternate = shape });
+            var savedShape = shapes.Load("Default");
+            Check(!savedShape.ShowDot && !savedShape.DotAntialias.HasValue && savedShape.Alternate.Shape == DotShape.Ring &&
+                savedShape.Alternate.DotAntialias == false && savedShape.Alternate.RingThickness == 2, "shape XML");
             var store = new ConfigSaver(Path.Combine(root, "My Overlay.exe"), false);
             Check(store.FilePath == Path.Combine(root, "My Overlay.conf"), "portable name");
             // AC-043: only actual saved profiles, never a synthesized fallback.

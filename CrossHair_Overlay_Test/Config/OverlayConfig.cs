@@ -4,6 +4,7 @@ using System.Xml.Serialization;
 
 namespace External_Crosshair_Overlay.Config
 {
+    public enum DotShape { Square, Circle, Diamond, Ring }
     public enum Reach { Fixed, Game, Monitor }
 
     public class SightStyle
@@ -13,6 +14,12 @@ namespace External_Crosshair_Overlay.Config
         public int Length { get; set; } = 24;
         public int Gap { get; set; } = 6;
         public int DotSize { get; set; } = 4;
+        public bool ShowDot { get; set; } = true;
+        public DotShape Shape { get; set; }
+        public int RingThickness { get; set; } = 1;
+        public bool? DotAntialias { get; set; }
+        public bool ShouldSerializeDotAntialias() => DotAntialias.HasValue;
+        [XmlIgnore] public bool EffectiveAA => DotAntialias ?? (Shape != DotShape.Square);
         public bool ShowLeftArm { get; set; } = true;
         public bool ShowRightArm { get; set; } = true;
         public bool ShowTopArm { get; set; } = true;
@@ -73,6 +80,10 @@ namespace External_Crosshair_Overlay.Config
             Length = source.Length;
             Gap = source.Gap;
             DotSize = source.DotSize;
+            ShowDot = source.ShowDot;
+            Shape = source.Shape;
+            DotAntialias = source.DotAntialias;
+            RingThickness = source.RingThickness;
             ShowLeftArm = source.ShowLeftArm;
             ShowRightArm = source.ShowRightArm;
             ShowTopArm = source.ShowTopArm;
@@ -105,6 +116,7 @@ namespace External_Crosshair_Overlay.Config
             Thickness = Math.Max(1, Math.Min(24, Thickness));
             Length = Math.Max(1, Math.Min(4096, Length));
             Gap = Math.Max(0, Math.Min(100, Gap));
+            RingThickness = Math.Max(1, Math.Min(16, RingThickness));
             DotSize = Math.Max(0, Math.Min(32, DotSize));
             if (!ValidColor(Color)) Color = "#C020FF";
             // Resolve the legacy fallback before the line color can change.

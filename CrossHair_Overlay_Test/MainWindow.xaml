@@ -174,9 +174,25 @@
                                       Style="{StaticResource PartToggle}" Margin="12,0,0,0"
                                       ToolTip="십자선의 내부색과 외곽색을 따라갑니다. 해제하면 원래 점 색으로 돌아갑니다."/>
                             <TextBlock Width="100" Text="중앙 점" FontWeight="SemiBold" Foreground="#5032AD"/>
+                            <CheckBox x:Name="ShowDot" Content="표시" Margin="0,0,14,0" Style="{StaticResource PartToggle}"/>
                             <CheckBox x:Name="ShowDotOutline" Content="외곽" ToolTip="점 외곽선 표시 · 두께 0 px이면 숨김" Style="{StaticResource PartToggle}"/>
                         </DockPanel>
                         <DockPanel Margin="0,3">
+                            <TextBlock Width="100" Text="모양"/>
+                            <ComboBox x:Name="DotKind" Width="150" SelectionChanged="Changed" AutomationProperties.Name="점 모양">
+                                <ComboBoxItem Content="사각형"/><ComboBoxItem Content="원형"/>
+                                <ComboBoxItem Content="마름모"/><ComboBoxItem Content="속이 빈 원형"/>
+                            </ComboBox>
+                            <CheckBox x:Name="DotAA" Content="안티앨리어싱 (점과 외곽)" Margin="14,0,0,0"
+                                      VerticalAlignment="Center" Click="AAChanged"/>
+                        </DockPanel>
+                        <DockPanel x:Name="RingPanel" Margin="0,6,0,0">
+                            <TextBlock Width="100" Text="링 두께"/>
+                            <TextBlock DockPanel.Dock="Right" Width="68" TextAlignment="Right"
+                                       Text="{Binding ElementName=RingWidth,Path=Value,StringFormat={}{0:0} px}"/>
+                            <Slider x:Name="RingWidth" Minimum="1" Maximum="16" ToolTip="작은 링은 가운데가 비도록 두께를 제한합니다."/>
+                        </DockPanel>
+                        <DockPanel Margin="0,6,0,0">
                             <TextBlock Width="100" Text="내부 크기"/>
                             <local:ColorField x:Name="DotFill" DockPanel.Dock="Right" Width="230"
                                               ValueChanged="Changed" Margin="14,0,0,0"/>

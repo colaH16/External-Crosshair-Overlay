@@ -82,6 +82,43 @@ namespace External_Crosshair_Overlay
                 }
         }
 
+        // Rasterize only the small center tile. AA averages disjoint subpixels,
+        // never alpha-blends two layers covering the same sample.
+        void PaintDot(DrawingContext dc, Layer[] arms, Rect tile, Color fill, Color rim, int edge)
+        {
+            int size = (int)tile.Width;
+            int n = config.EffectiveAA ? 4 : 1;
+            var pixels = new byte[size * size * 4];
+            int index = 0;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    var under = Top(arms, tile.X + x + .5, tile.Y + y + .5)?.Color ?? default(Color);
+                    int a = 0, r = 0, g = 0, b = 0;
+                    for (int j = 0; j < n; j++)
+                        for (int i = 0; i < n; i++)
+                        {
+                            var sample = CrosshairLayout.DotSample(config,
+                                x + (i + .5) / n - size * .5, y + (j + .5) / n - size * .5, edge);
+                            if (sample == CrosshairLayout.Ink.Hole) continue;
+                            var c = sample == CrosshairLayout.Ink.Arms ? under :
+                                sample == CrosshairLayout.Ink.Fill ? fill : rim;
+                            b += c.B * c.A;
+                            g += c.G * c.A;
+                            r += c.R * c.A;
+                            a += c.A;
+                        }
+                    int divisor = n * n * 255;
+                    pixels[index++] = (byte)((b + divisor / 2) / divisor);
+                    pixels[index++] = (byte)((g + divisor / 2) / divisor);
+                    pixels[index++] = (byte)((r + divisor / 2) / divisor);
+                    pixels[index++] = (byte)((a * 255 + divisor / 2) / divisor);
+                }
+            var image = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, pixels, size * 4);
+            image.Freeze();
+            dc.DrawImage(image, tile);
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
@@ -112,10 +149,21 @@ namespace External_Crosshair_Overlay
                 foreach (var b in parts)
                 {
                     if (!b.IsDot) { layers.Add(new Layer(b, fill)); continue; }
-                    if (config.ShowDotOutline && config.DotOutlineThickness > 0)
-                        layers.Add(new Layer(b, BrushFor(config.EffectiveDotOutlineColor,
-                            config.DotOutlineOpacity), config.DotOutlineThickness));
-                    layers.Add(new Layer(b, BrushFor(config.EffectiveDotColor, config.DotOpacity)));
+                    int edge = config.ShowDotOutline ? config.DotOutlineThickness : 0;
+                    var rim = BrushFor(config.EffectiveDotOutlineColor, config.DotOutlineOpacity);
+                    var dot = BrushFor(config.EffectiveDotColor, config.DotOpacity);
+                    // Integer-aligned squares have full coverage even with AA enabled.
+                    if (config.Shape == DotShape.Square)
+                    {
+                        if (edge > 0) layers.Add(new Layer(b, rim, edge));
+                        layers.Add(new Layer(b, dot));
+                    }
+                    else
+                    {
+                        var tile = new Layer(b, null, edge);
+                        PaintDot(dc, layers.ToArray(), tile.Area, dot.Color, rim.Color, edge);
+                        layers.Add(tile); // exclude this tile from the rectangular spans
+                    }
                 }
                 Paint(dc, layers.ToArray());
             }

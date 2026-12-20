@@ -354,6 +354,28 @@ class WindowsSmoke
             (int)((uint)pixels[center + 3] >> 24) != 255)
             throw new Exception("Opacity compounded at overlap");
         Console.WriteLine("PASS independent alpha at overlap");
+        config = new OverlayConfig { LegacyOpacity = 1, DotSize = 4, Shape = DotShape.Circle,
+            Thickness = 1, ShowLineOutline = false, ShowDotOutline = false };
+        pixels = Draw(config);
+        int corner = center + 1 + 3440;
+        if (pixels[corner] == 0 || (uint)pixels[corner] >> 24 == 255 ||
+            pixels[center+20] != violet || pixels[center+20+3440] != 0) throw new Exception("AA leaked or missing");
+        config.DotAntialias = false;
+        if (Draw(config)[corner] != 0) throw new Exception("circle AA off");
+        config.Shape = DotShape.Ring;
+        config.DotSize = 10;
+        config.RingThickness = 2;
+        config.ShowDotOutline = true;
+        config.Gap = 0;
+        config.ShowLineOutline = true;
+        config.OutlineThickness = 10;
+        pixels = Draw(config);
+        if (pixels[center] != 0 || pixels[center+3] != violet || pixels[center+5] != black)
+            throw new Exception("ring hole and rim");
+        config.ShowDot = false;
+        config.ShowLineOutline = false;
+        if (Draw(config)[center+3] != 0) throw new Exception("hidden ring");
+        Console.WriteLine("PASS independent AA, 1px arms, ring and dot switch");
         Profiles(main);
         app.Shutdown();
     }

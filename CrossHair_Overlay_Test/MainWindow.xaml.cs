@@ -366,6 +366,9 @@ namespace External_Crosshair_Overlay
             Weight.Value = value.Thickness;
             Gap.Value = value.Gap;
             Dot.Value = value.DotSize;
+            ShowDot.IsChecked = value.ShowDot;
+            DotKind.SelectedIndex = (int)value.Shape;
+            RingWidth.Value = value.RingThickness;
             ShowLeftArm.IsChecked = value.ShowLeftArm;
             ShowRightArm.IsChecked = value.ShowRightArm;
             ShowTopArm.IsChecked = value.ShowTopArm;
@@ -446,6 +449,13 @@ namespace External_Crosshair_Overlay
         void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
         void Changed(object sender, RoutedEventArgs e) => Apply();
 
+        void AAChanged(object sender, RoutedEventArgs e)
+        {
+            if (loading) return;
+            Editing.DotAntialias = DotAA.IsChecked == true;
+            Apply();
+        }
+
         void UpdateDotColors()
         {
             bool linked = LinkDotColors.IsChecked == true;
@@ -483,6 +493,11 @@ namespace External_Crosshair_Overlay
             Editing.Thickness = (int)Weight.Value;
             Editing.Gap = (int)Gap.Value;
             Editing.DotSize = (int)Dot.Value;
+            Editing.ShowDot = ShowDot.IsChecked == true;
+            Editing.Shape = (DotShape)DotKind.SelectedIndex;
+            Editing.RingThickness = (int)RingWidth.Value;
+            DotAA.IsChecked = Editing.EffectiveAA;
+            RingPanel.Visibility = Editing.Shape == DotShape.Ring ? Visibility.Visible : Visibility.Collapsed;
             Editing.ShowLeftArm = ShowLeftArm.IsChecked == true;
             Editing.ShowRightArm = ShowRightArm.IsChecked == true;
             Editing.ShowTopArm = ShowTopArm.IsChecked == true;
