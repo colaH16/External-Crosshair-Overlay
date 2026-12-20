@@ -76,7 +76,7 @@
                         </ComboBox.GroupStyle>
                     </ComboBox>
                 </DockPanel>
-                <Grid Height="100" Margin="0,0,0,10" ClipToBounds="True">
+                <Grid x:Name="PreviewArea" Height="100" Margin="0,0,0,10" ClipToBounds="True">
                     <Grid.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.25">
                             <GradientStop Offset="0" Color="#92703F"/>
@@ -249,7 +249,7 @@
               </StackPanel>
             </ScrollViewer>
           </TabItem>
-          <TabItem Header="입력">
+          <TabItem Header="입력" x:Name="InputTab" Unselected="LeaveInputTab">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
                 <Border Style="{StaticResource Card}">
@@ -259,6 +259,28 @@
                     <StackPanel x:Name="MouseRows"/>
                     <CheckBox x:Name="HideUnfocused" Content="다른 창으로 전환하면 조준선 숨기기"
                               Margin="0,12,0,0" Style="{StaticResource PartToggle}"/>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <CheckBox x:Name="TestInput" Content="게임 연결 없이 위 미리보기 영역에서 마우스 입력 시험"
+                              Click="ToggleTest" Foreground="#5032AD" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TestStatus" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                    <Separator Margin="0,10"/>
+                    <TextBlock Text="앱 내부 처리 시간 (ms)" FontWeight="SemiBold"/>
+                    <TextBlock Text="Raw Input 수신부터 표시 변경 요청까지 측정합니다. 화면 출력 지연은 포함하지 않습니다."
+                               TextWrapping="Wrap" Foreground="#51566F" Margin="0,3,0,8"/>
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Content="이 조건 초기화" Click="ResetStats" x:Name="ClearStats"/>
+                      <Button DockPanel.Dock="Right" Content="결과 갱신" Click="RefreshStats" x:Name="ReadStats"/>
+                      <ComboBox x:Name="Condition" SelectedIndex="0" SelectionChanged="RefreshStats" AutomationProperties.Name="측정 조건">
+                        <ComboBoxItem Content="실제 게임"/><ComboBoxItem Content="유휴"/>
+                        <ComboBoxItem Content="CPU 부하"/><ComboBoxItem Content="GPU 부하"/>
+                      </ComboBox>
+                    </DockPanel>
+                    <TextBlock x:Name="StatsText" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="21"/>
+                    <TextBlock Text="조건을 직접 선택하세요. 조건별 첫 10만 건을 앱 종료까지 보관합니다. 미리보기는 따로 집계합니다."
+                               Foreground="#51566F" TextWrapping="Wrap" Margin="0,6,0,0"/>
                   </StackPanel>
                 </Border>
               </StackPanel>

@@ -221,6 +221,41 @@ class WindowsSmoke
         enable.IsChecked = false;
         Console.WriteLine("PASS independent preset editing and right-button hold");
 
+        var pages = (TabControl)main.FindName("Pages");
+        pages.SelectedIndex = 1;
+        var setTrial = main.GetType().GetMethod("SetTestMode", fields);
+        setTrial.Invoke(main, new object[] { true });
+        var inputTrial = main.GetType().GetMethod("TrialButtons", fields);
+        var trial = (LatencyStats)main.GetType().GetField("trial", fields).GetValue(main);
+        var preview = (Reticle)main.FindName("Preview");
+        var trialState = (InputState)main.GetType().GetField("testing", fields).GetValue(main);
+        trialState.SyncButtons(0);
+        foreach (int flags in new[] { 4, 4, 64, 8 })
+            inputTrial.Invoke(main, new object[] { flags, System.Diagnostics.Stopwatch.GetTimestamp() });
+        if (preview.Visibility != Visibility.Hidden || trial.Count != 1 || !state.Visible)
+            throw new Exception("Trial hide priority or sample isolation");
+        inputTrial.Invoke(main, new object[] { 128, System.Diagnostics.Stopwatch.GetTimestamp() });
+        Click(main, "ReadStats");
+        if (trial.Count != 2 || preview.Visibility != Visibility.Visible ||
+            !((TextBlock)main.FindName("StatsText")).Text.Contains("p99.99"))
+            throw new Exception("Missing input report");
+        Click(main, "ClearStats");
+        pages.SelectedIndex = 0;
+        if (trial.Count != 0 || !((ComboBox)main.FindName("Condition")).IsEnabled)
+            throw new Exception("Trial reset or tab exit");
+        Console.WriteLine("PASS isolated offline input and latency summary");
+
+        var kind = (ComboBox)main.FindName("DotKind");
+        var aa = (CheckBox)main.FindName("DotAA");
+        kind.SelectedIndex = 3;
+        if (aa.IsChecked != true || settings.DotAntialias.HasValue) throw new Exception("AA defaults");
+        aa.IsChecked = false;
+        aa.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        kind.SelectedIndex = 1;
+        if (settings.EffectiveAA || aa.IsChecked != false) throw new Exception("AA override");
+        kind.SelectedIndex = 0;
+        Console.WriteLine("PASS AA controls");
+
         // AC-013: each checkbox updates the live profile independently.
         var top = (CheckBox)main.FindName("ShowTopArm");
         var lineOutline = (CheckBox)main.FindName("ShowLineOutline");
@@ -372,7 +407,13 @@ class WindowsSmoke
         pixels = Draw(config);
         if (pixels[center] != 0 || pixels[center+3] != violet || pixels[center+5] != black)
             throw new Exception("ring hole and rim");
+        config.DotOpacity = 0;
+        config.DotOutlineOpacity = 0.5;
+        pixels = Draw(config);
+        if (pixels[center+3] != 0 || Math.Abs((int)((uint)pixels[center+5] >> 24) - 128) > 1)
+            throw new Exception("translucent ring above thick arms");
         config.ShowDot = false;
+        config.DotOpacity = 1;
         config.ShowLineOutline = false;
         if (Draw(config)[center+3] != 0) throw new Exception("hidden ring");
         Console.WriteLine("PASS independent AA, 1px arms, ring and dot switch");

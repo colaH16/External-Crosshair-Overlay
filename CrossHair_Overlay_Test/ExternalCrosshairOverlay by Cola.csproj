@@ -140,6 +140,8 @@
     <Compile Include="CrosshairLayout.cs" />
     <Compile Include="Config\InputState.cs" />
     <Compile Include="InputEditor.cs" />
+    <Compile Include="Config\LatencyStats.cs" />
+    <Compile Include="Diagnostics.cs" />
     <Compile Include="Config\OverlayConfig.cs" />
     <Compile Include="RawInput.cs" />
     <Compile Include="Reticle.cs" />

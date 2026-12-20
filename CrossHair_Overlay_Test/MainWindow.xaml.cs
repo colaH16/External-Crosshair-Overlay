@@ -73,6 +73,7 @@ namespace External_Crosshair_Overlay
         {
             InitializeComponent();
             CreateMouseRows();
+            Deactivated += (s, args) => { if (testing != null) SetTestMode(false); };
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
             var assembly = typeof(ECO_MainGUI).Assembly;
             var version = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
@@ -295,6 +296,7 @@ namespace External_Crosshair_Overlay
         {
             focused = target != null && GetForegroundWindow() == target.Handle;
             state = new InputState(config);
+            SetTestMode(false);
             ResetInput();
             Profile.Text = config.Game == "Default" ? "기본 설정" :
                 config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
@@ -415,6 +417,12 @@ namespace External_Crosshair_Overlay
 
         void ResyncButtons()
         {
+            if (testing != null)
+            {
+                testing.SyncButtons(RawInput.CurrentButtons());
+                ShowTrial();
+                return;
+            }
             if (target == null || config == null) return;
             state.SyncButtons(RawInput.CurrentButtons());
             ApplyOutput();
@@ -430,6 +438,7 @@ namespace External_Crosshair_Overlay
                 bool updateSelection = selected == null || selected.Matches(target) ||
                     (!selected.IsWindow && SameGame(selected.Game));
                 target = null;
+                SetTestMode(false);
                 Profile.Text = config.Game + "  ·  연결 종료";
                 Reload(null, null);
                 if (!updateSelection)
@@ -519,7 +528,8 @@ namespace External_Crosshair_Overlay
             Lines.IsEnabled = picture == null;
             ImageAlphaPanel.Visibility = ScalePanel.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
             PictureName.Text = picture == null ? "기본 십자선" : Path.GetFileName(Editing.Image);
-            Preview.Apply(Editing, picture, true);
+            if (testing == null) Preview.Apply(Editing, picture, true);
+            else ShowTrial();
             ApplyOutput();
             UpdateOffsets();
             UpdateVisibility();
@@ -601,9 +611,15 @@ namespace External_Crosshair_Overlay
             overlay.Sight.Apply(config.Style(alternate), pictures[alternate ? 1 : 0], false, config);
         }
 
-        void Buttons(int flags)
+        void Buttons(int flags, long start)
         {
-            if (config == null || target == null) return;
+            if (config == null) return;
+            if (target == null)
+            {
+                if (testing != null && GetForegroundWindow() == new WindowInteropHelper(this).Handle)
+                    TrialButtons(PreviewArea.IsMouseOver ? flags : flags & 0x2AA, start);
+                return;
+            }
             // A release after switching windows must still clear a held action.
             ForegroundChanged(GetForegroundWindow());
             if (!focused) flags &= 0x2AA;
@@ -615,6 +631,13 @@ namespace External_Crosshair_Overlay
                 Track();
             }
             if (before != state.Visible) UpdateVisibility();
+            if (before != state.Visible || (before && alternate != state.AlternateActive)) RecordChange(start);
+        }
+
+        void RecordChange(long start)
+        {
+            long elapsed = Stopwatch.GetTimestamp() - start;
+            if (focused && target != null && overlay.IsVisible) CurrentBatch.Record(elapsed);
         }
 
         void UpdateVisibility()
@@ -624,7 +647,7 @@ namespace External_Crosshair_Overlay
             overlay.Adjust.Visibility = adjusting && visible ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        void OnKey(int key, bool down)
+        void OnKey(int key, bool down, long start)
         {
             const int plus = 0xBB, minus = 0xBD;
             if (!down)
@@ -636,20 +659,24 @@ namespace External_Crosshair_Overlay
             if (target == null) return;
             ForegroundChanged(GetForegroundWindow());
             if (!focused || (!adjusting && key != plus && key != minus)) return;
+            bool visible = state.Visible;
             if (key == plus && !plusDown)
             {
                 plusDown = true;
                 state.Toggle();
                 UpdateVisibility();
+                if (visible != state.Visible) RecordChange(start);
             }
             else if (key == minus && !minusDown)
             {
                 minusDown = true;
                 adjusting = !adjusting;
                 UpdateVisibility();
+                if (visible) RecordChange(start);
             }
             else if (adjusting)
             {
+                int x = config.OffsetX, y = config.OffsetY;
                 switch (key)
                 {
                     case 0x25: config.OffsetX--; break;
@@ -664,7 +691,9 @@ namespace External_Crosshair_Overlay
                 }
                 config.OffsetX = OverlayConfig.LimitOffset(config.OffsetX);
                 config.OffsetY = OverlayConfig.LimitOffset(config.OffsetY);
+                if (x == config.OffsetX && y == config.OffsetY) return;
                 UpdateOffsets();
+                if (visible) RecordChange(start);
             }
         }
 

@@ -16,6 +16,25 @@ class Checks
 
     static void Main()
     {
+        var latency = new LatencyStats();
+        Check(latency.Measure(1000) == null, "empty latency batch");
+        latency.Record(20);
+        latency.Record(1);
+        var pair = latency.Measure(1000);
+        Check(pair.P50 == 1 && pair.P99 == 20 && pair.Mean == 10.5 && pair.Max == 20, "nearest rank and mean");
+        for (int slow = 100; slow <= 101; slow++)
+        {
+            latency.Reset();
+            for (int i = 0; i < 100000; i++) latency.Record(i < slow ? 10001 : 10000);
+            latency.Record(999999);
+            var result = latency.Measure(10000000);
+            Check(result.Count == 100000 && result.OverOne == slow && result.MeetsGoal == (slow == 100) &&
+                result.P99 == 1 && result.P9999 > 1 && result.Max < 1.001 &&
+                (result.P999 > 1) == (slow == 101), "unrounded p99.9 boundary " + slow);
+        }
+        latency.Reset();
+        latency.Record(2);
+        Check(!latency.Measure(1999).MeetsGoal && latency.Count == 1, "fractional tick threshold and reset");
         var c = new OverlayConfig();
         var parts = CrosshairLayout.Parts(c, 3440, 1440, 1720, 720).ToArray();
         Check(parts.Length == 5 && parts[4].X == 1718 && parts[4].Y == 718 && parts[4].Width == 4, "center dot");

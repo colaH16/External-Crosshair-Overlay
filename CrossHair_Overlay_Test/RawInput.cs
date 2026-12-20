@@ -52,8 +52,8 @@ namespace External_Crosshair_Overlay
         readonly IntPtr foregroundHook;
         readonly Action resync;
         readonly HwndSource source;
-        readonly Action<int> mouse;
-        readonly Action<int, bool> key;
+        readonly Action<int, long> mouse;
+        readonly Action<int, bool, long> key;
 
         static bool Register(IntPtr hwnd, uint flags)
         {
@@ -64,7 +64,7 @@ namespace External_Crosshair_Overlay
             return RegisterRawInputDevices(devices, 2, (uint)Marshal.SizeOf(typeof(Device)));
         }
 
-        public RawInput(IntPtr hwnd, Action<int> mouse, Action<int, bool> key,
+        public RawInput(IntPtr hwnd, Action<int, long> mouse, Action<int, bool, long> key,
             Action<IntPtr> focus, Action resync)
         {
             source = HwndSource.FromHwnd(hwnd);
@@ -92,13 +92,17 @@ namespace External_Crosshair_Overlay
             if (msg == 0x00FE || (msg == 0x0218 && (wParam.ToInt64() == 18 || wParam.ToInt64() == 7)))
                 resync(); // WM_INPUT_DEVICE_CHANGE or resume from sleep
             if (msg != 0x00FF) return IntPtr.Zero; // WM_INPUT
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             uint size = PacketSize;
             Packet p;
-            if (GetRawInputData(lParam, 0x10000003, out p, ref size, HeaderSize) == size && size <= PacketSize)
-            {
-                if (p.Header.Type == 0 && (p.Data.Buttons & 0x03FF) != 0) mouse(p.Data.Buttons);
-                if (p.Header.Type == 1) key(p.Data.Key, (p.Data.KeyFlags & 1) == 0);
-            }
+            // A keyboard payload is shorter than RAWMOUSE. Check bytes copied,
+            // not the in/out capacity supplied to GetRawInputData.
+            uint bytes = GetRawInputData(lParam, 0x10000003, out p, ref size, HeaderSize);
+            if (bytes < HeaderSize || bytes > PacketSize) return IntPtr.Zero;
+            if (p.Header.Type == 0 && bytes >= HeaderSize + 24 && (p.Data.Buttons & 0x03FF) != 0)
+                mouse(p.Data.Buttons, start);
+            if (p.Header.Type == 1 && bytes >= HeaderSize + 16)
+                key(p.Data.Key, (p.Data.KeyFlags & 1) == 0, start);
             return IntPtr.Zero; // Leave WM_INPUT cleanup to DefWindowProc.
         }
 
