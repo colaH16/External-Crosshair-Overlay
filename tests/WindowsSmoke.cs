@@ -39,7 +39,9 @@ class WindowsSmoke
     // AC-012: the largest gap still leaves real, unscaled segments above and below the dot.
     static void Layout(ECO_MainGUI main)
     {
-        double width = main.Width, height = main.Height;
+        // The hosted desktop can cap HWND sizes below 1120x980. Arrange the actual
+        // content within the client area after subtracting chrome and outer margins.
+        var root = (FrameworkElement)main.Content;
         var preview = (Reticle)main.FindName("Preview");
         var area = (Grid)main.FindName("PreviewArea");
         var tabs = (TabControl)main.FindName("Pages");
@@ -48,8 +50,8 @@ class WindowsSmoke
         var gap = (Slider)main.FindName("Gap");
         var dot = (Slider)main.FindName("Dot");
         var kind = (ComboBox)main.FindName("DotKind");
-        main.Width = 1120;
-        main.Height = 980;
+        root.Width = 1068;
+        root.Height = 910;
         gap.Value = 100;
         dot.Value = 32;
         kind.SelectedIndex = 3;
@@ -73,16 +75,16 @@ class WindowsSmoke
         Idle();
         if (input.ScrollableHeight > 0) throw new Exception("Input tab overflow");
         tabs.SelectedIndex = 0;
-        main.Width = 740;
-        main.Height = 690;
+        root.Width = 688;
+        root.Height = 620;
         Idle();
         if (DockPanel.GetDock(area) != Dock.Top || preview.ActualHeight < 260 || shape.ScrollableHeight <= 0)
             throw new Exception("Narrow layout");
         kind.SelectedIndex = 0;
         gap.Value = 6;
         dot.Value = 4;
-        main.Width = width;
-        main.Height = height;
+        root.Width = double.NaN;
+        root.Height = double.NaN;
         Idle();
         Console.WriteLine("PASS preview pixels at max gap, gap placement, both tabs and compact layout");
     }
