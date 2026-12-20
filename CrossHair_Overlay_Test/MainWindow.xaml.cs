@@ -27,6 +27,15 @@ namespace External_Crosshair_Overlay
             public string Game { get; set; }
             public IntPtr Handle { get; set; }
             public int Id { get; set; }
+            public readonly List<Target> Windows = new List<Target>();
+            public void AddCandidate(Target window)
+            {
+                Windows.Add(window);
+                Title = Game + " (실행 중)";
+            }
+            public bool Matches(Target window) => window != null && IsWindow &&
+                Handle == window.Handle && Id == window.Id;
+
             public bool Temporary { get; set; }
             public bool IsWindow => Handle != IntPtr.Zero;
             public string Group => IsWindow ? "실행 중인 창" : "저장된 게임";
@@ -138,7 +147,13 @@ namespace External_Crosshair_Overlay
                 Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
                 Status.ToolTip = Status.Text;
             }
+            BindTargets(list, RunningWindows());
+        }
+
+        List<Target> RunningWindows()
+        {
             IntPtr mine = new WindowInteropHelper(this).Handle;
+            var windows = new List<Target>();
             foreach (var p in Process.GetProcesses())
             using (p)
             {
@@ -146,11 +161,25 @@ namespace External_Crosshair_Overlay
                 {
                     var h = p.MainWindowHandle;
                     if (h == IntPtr.Zero || h == mine || string.IsNullOrWhiteSpace(p.MainWindowTitle)) continue;
-                    list.Add(new Target { Id = p.Id, Handle = h, Game = p.ProcessName + ".exe",
-                        Title = p.ProcessName + ".exe  ·  " + p.MainWindowTitle + "  (" + p.Id + ")" });
+                    var game = p.ProcessName + ".exe";
+                    var window = new Target { Id = p.Id, Handle = h, Game = game,
+                        Title = game + "  ·  " + p.MainWindowTitle + "  (" + p.Id + ")" };
+                    windows.Add(window);
                 }
                 catch (InvalidOperationException) { } // Exited while enumerating.
                 catch (Win32Exception) { }
+            }
+            return windows;
+        }
+
+        void BindTargets(List<Target> list, List<Target> windows)
+        {
+            var saved = list.Skip(1).ToDictionary(x => x.Game, StringComparer.OrdinalIgnoreCase);
+            foreach (var window in windows)
+            {
+                Target profile;
+                if (saved.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
+                else list.Add(window);
             }
             var view = new ListCollectionView(list);
             view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Target.Group)));
@@ -164,7 +193,7 @@ namespace External_Crosshair_Overlay
             var rows = (List<Target>)view.SourceCollection;
             bool changed = rows.RemoveAll(x => x.Temporary && (!SameGame(x.Game) || target != null)) > 0;
             var current = rows.FirstOrDefault(x => target != null
-                ? x.Handle == target.Handle && x.Id == target.Id
+                ? x.Matches(target) || (!x.IsWindow && SameGame(x.Game))
                 : !x.IsWindow && SameGame(x.Game));
             // A game can close before its first save. Keep that editor selectable until we leave it.
             if (current == null && target == null)
@@ -183,13 +212,37 @@ namespace External_Crosshair_Overlay
         void TargetChanged(object sender, SelectionChangedEventArgs e)
         {
             var item = Targets.SelectedItem as Target;
+            ConnectSaved.Visibility = item != null && item.Windows.Count != 0
+                ? Visibility.Visible : Visibility.Collapsed;
             OpenTarget.IsEnabled = item != null;
             OpenTarget.Content = item != null && item.IsWindow ? "연결" : "편집";
         }
 
-        void Attach(object sender, RoutedEventArgs e)
+        void ConnectProfile(object sender, RoutedEventArgs e)
         {
-            var item = Targets.SelectedItem as Target;
+            var profile = Targets.SelectedItem as Target;
+            if (profile == null || profile.Windows.Count == 0) return;
+            if (profile.Windows.Count == 1)
+            {
+                Open(profile.Windows[0]);
+                return;
+            }
+            // No implicit first choice. Closing the menu has no effect on the editor.
+            var menu = new ContextMenu { PlacementTarget = ConnectSaved,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            foreach (var candidate in profile.Windows)
+            {
+                var entry = new MenuItem { Header = new TextBlock { Text = candidate.Title } };
+                entry.Click += (s, args) => Open(candidate);
+                menu.Items.Add(entry);
+            }
+            menu.IsOpen = true;
+        }
+
+        void Attach(object sender, RoutedEventArgs e) => Open(Targets.SelectedItem as Target);
+
+        void Open(Target item)
+        {
             if (item == null) return;
             bool same = SameGame(item.Game);
             if (same && target != null && item.Handle == target.Handle && item.Id == target.Id && item.Alive)
@@ -333,10 +386,18 @@ namespace External_Crosshair_Overlay
             if (target != null && !target.Alive)
             {
                 var selected = Targets.SelectedItem as Target;
-                bool updateSelection = selected == null || (selected.Handle == target.Handle && selected.Id == target.Id);
+                bool updateSelection = selected == null || selected.Matches(target) ||
+                    (!selected.IsWindow && SameGame(selected.Game));
                 target = null;
                 Profile.Text = config.Game + "  ·  연결 종료";
-                if (updateSelection) SelectCurrent();
+                Reload(null, null);
+                if (!updateSelection)
+                {
+                    var previous = Targets.Items.Cast<Target>().FirstOrDefault(x => x.Matches(selected) ||
+                        (!x.IsWindow && !selected.IsWindow &&
+                         string.Equals(x.Game, selected.Game, StringComparison.OrdinalIgnoreCase)));
+                    if (previous != null) Targets.SelectedItem = previous;
+                }
                 adjusting = false;
                 Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
             }

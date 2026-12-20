@@ -56,6 +56,8 @@
                     <TextBlock x:Name="Profile" TextAlignment="Right" Foreground="#5032AD" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <DockPanel Margin="0,0,0,12">
+                    <Button x:Name="ConnectSaved" DockPanel.Dock="Right" Click="ConnectProfile" Content="연결"
+                            MinWidth="68" Visibility="Collapsed" ToolTip="저장된 게임의 실행 창에 연결"/>
                     <Button x:Name="OpenTarget" DockPanel.Dock="Right" Click="Attach" Content="편집" MinWidth="68"/>
                     <Button x:Name="RefreshTargets" DockPanel.Dock="Right" Click="Reload" Content="새로 고침"/>
                     <ComboBox x:Name="Targets" DisplayMemberPath="Title" MaxDropDownHeight="340"

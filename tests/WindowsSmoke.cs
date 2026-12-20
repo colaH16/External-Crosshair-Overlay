@@ -82,21 +82,33 @@ class WindowsSmoke
                 throw new Exception("Same game or refresh lost edits");
             Console.WriteLine("PASS saved games first and offline editing without attachment");
 
-            // Simulate a second row for the same game using the test window's real HWND.
-            var view = (System.Windows.Data.ListCollectionView)list.ItemsSource;
-            var rows = (System.Collections.IList)view.SourceCollection;
+            // AC-043: one saved row offers edit and connect for the same real HWND.
+            var profile = list.Items[1];
+            var connect = (Button)main.FindName("ConnectSaved");
+            if (connect.Visibility != Visibility.Collapsed) throw new Exception("Offline connect");
             var rowType = list.Items[1].GetType();
             var live = Activator.CreateInstance(rowType, true);
             rowType.GetProperty("Game").SetValue(live, "OFFLINE.EXE", null);
             rowType.GetProperty("Title").SetValue(live, "Test window", null);
             rowType.GetProperty("Id").SetValue(live, System.Diagnostics.Process.GetCurrentProcess().Id, null);
             rowType.GetProperty("Handle").SetValue(live, new WindowInteropHelper(main).Handle, null);
-            rows.Add(live);
-            view.Refresh();
-            list.SelectedItem = live;
-            if (list.Items.Groups.Count != 2 || action.Content.ToString() != "\uC5F0\uACB0")
-                throw new Exception("Expected a second group for live windows");
-            Click(main, "OpenTarget");
+            var rows = (System.Collections.IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(rowType));
+            var windows = (System.Collections.IList)Activator.CreateInstance(rows.GetType());
+            for (int i = 0; i < 3; i++) rows.Add(list.Items[i]);
+            windows.Add(live);
+            var other = Activator.CreateInstance(rowType, true);
+            rowType.GetProperty("Game").SetValue(other, "Unregistered.exe", null);
+            rowType.GetProperty("Handle").SetValue(other, new IntPtr(123), null);
+            windows.Add(other);
+            main.GetType().GetMethod("BindTargets", fields).Invoke(main, new object[] { rows, windows });
+            if (list.Items.Count != 4 || list.Items.Groups.Count != 2 || list.Items[3] != other)
+                throw new Exception("Duplicate saved row or missing unregistered window");
+            list.SelectedIndex = 0;
+            list.SelectedItem = profile;
+            if (connect.Visibility != Visibility.Visible || action.Content.ToString() != "\uD3B8\uC9D1" ||
+                !rowType.GetProperty("Title").GetValue(profile, null).ToString().Contains("\uC2E4\uD589 \uC911"))
+                throw new Exception("Expected both actions on a single saved row");
+            Click(main, "ConnectSaved");
             var attached = main.GetType().GetField("target", fields);
             if (attached.GetValue(main) != live || weight.Value != 13 || prompts != 1)
                 throw new Exception("Live connection replaced pending edits");
@@ -104,7 +116,7 @@ class WindowsSmoke
             Click(main, "OpenTarget");
             if (attached.GetValue(main) != null || weight.Value != 13 || prompts != 1)
                 throw new Exception("Offline transition replaced pending edits");
-            Console.WriteLine("PASS same EXE in both groups preserves edits across attach and detach");
+            Console.WriteLine("PASS merged saved row preserves edits across attach and detach");
 
             answer = MessageBoxResult.Cancel;
             list.SelectedIndex = 2;
