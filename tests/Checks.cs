@@ -131,6 +131,32 @@ class Checks
         Directory.CreateDirectory(root);
         try
         {
+            // AC-011, AC-014, AC-032: preserve all styles, including disabled alternates.
+            var m = new ConfigSaver(Path.Combine(root, "migration.exe"), false);
+            string xml = "<ArrayOfOverlayConfig><OverlayConfig Game='Old.exe'><DotOpacity>0</DotOpacity>" +
+                "<Opacity>0.73</Opacity><ImageOpacity>0.42</ImageOpacity><Alternate><Opacity>0.2</Opacity>" +
+                "</Alternate></OverlayConfig><OverlayConfig Game='B.exe'><Opacity>0.32</Opacity>" +
+                "</OverlayConfig></ArrayOfOverlayConfig>";
+            File.WriteAllText(m.FilePath, xml);
+            var migrated = m.Load("Old.exe");
+            Check(File.ReadAllText(m.FilePath) == xml, "open is read only");
+            Check(migrated.LineOpacity == .73 && migrated.LineOutlineOpacity == .73 &&
+                migrated.DotOutlineOpacity == .73 && migrated.ImageOpacity == .42 &&
+                migrated.DotOpacity == 0, "mixed legacy and explicit channels");
+            migrated.LineOpacity = .8;
+            m.Save(migrated);
+            var back = m.Load("Old.exe");
+            Check(!File.ReadAllText(m.FilePath).Contains("<Opacity>") && back.LineOpacity == .8 &&
+                back.DotOpacity == 0 && back.ImageOpacity == .42 && back.DotOutlineOpacity == .73,
+                "retire global opacity on first save");
+            Check(!back.UseAlternate && back.Alternate.LineOpacity == .2 && back.Alternate.ImageOpacity == .2 &&
+                m.Load("B.exe").DotOpacity == .32, "migrate inactive alternate and untouched profile");
+            var fresh = new OverlayConfig();
+            fresh.EnableAlternate();
+            fresh.Alternate.LineOpacity = .25;
+            Check(fresh.LineOpacity == .85 && fresh.Alternate.DotOpacity == .85 &&
+                fresh.Alternate.LineOpacity == .25, "independent opacity defaults");
+
             var store = new ConfigSaver(Path.Combine(root, "My Overlay.exe"), false);
             Check(store.FilePath == Path.Combine(root, "My Overlay.conf"), "portable name");
             // AC-043: only actual saved profiles, never a synthesized fallback.
@@ -191,10 +217,10 @@ class Checks
             Check(testColors.Load("Ordered.exe").RightAction == InputAction.ToggleAlternate,
                 "explicit mapping takes precedence over legacy XML order");
             var preset = store.Load("Default");
-            preset.Opacity = .73;
+            preset.LineOpacity = .73;
             store.Save(preset);
             var pubg = store.Load("TslGame.exe");
-            Check(pubg.Opacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
+            Check(pubg.LineOpacity == .73 && pubg.Game == "TslGame.exe", "fallback template");
             pubg.Color = "#1234EF";
             pubg.HideOnRightClick = false;
             pubg.ShowTopArm = pubg.ShowLeftArm = false;

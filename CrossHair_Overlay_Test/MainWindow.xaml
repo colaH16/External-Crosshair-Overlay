@@ -148,6 +148,12 @@
                                        Text="{Binding ElementName=Weight,Path=Value,StringFormat={}{0:0} px}"/>
                             <Slider x:Name="Weight" Minimum="1" Maximum="24" LargeChange="1"/>
                         </DockPanel>
+                        <DockPanel Margin="0,2,0,6">
+                            <TextBlock Width="100" Text="선 불투명도"/>
+                            <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
+                                       Text="{Binding ElementName=LineAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
+                            <Slider x:Name="LineAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="선 불투명도"/>
+                        </DockPanel>
                         <DockPanel Margin="0,3">
                             <TextBlock Width="100" Text="외곽선 두께"/>
                             <local:ColorField x:Name="LineEdge" DockPanel.Dock="Right" Width="230"
@@ -155,6 +161,12 @@
                             <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
                                        Text="{Binding ElementName=LineBorder,Path=Value,StringFormat={}{0:0} px}"/>
                             <Slider x:Name="LineBorder" Minimum="0" Maximum="12" LargeChange="1"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,2,0,6">
+                            <TextBlock Width="100" Text="선 외곽 농도"/>
+                            <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
+                                       Text="{Binding ElementName=EdgeAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
+                            <Slider x:Name="EdgeAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="선 외곽 농도"/>
                         </DockPanel>
                         <Separator Margin="0,6"/>
                         <DockPanel Margin="0,0,0,3">
@@ -172,6 +184,12 @@
                                        Text="{Binding ElementName=Dot,Path=Value,StringFormat={}{0:0} px}"/>
                             <Slider x:Name="Dot" Minimum="0" Maximum="32" LargeChange="1"/>
                         </DockPanel>
+                        <DockPanel Margin="0,2,0,6">
+                            <TextBlock Width="100" Text="점 불투명도"/>
+                            <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
+                                       Text="{Binding ElementName=DotAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
+                            <Slider x:Name="DotAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="점 불투명도"/>
+                        </DockPanel>
                         <DockPanel Margin="0,3">
                             <TextBlock Width="100" Text="외곽선 두께"/>
                             <local:ColorField x:Name="DotEdge" DockPanel.Dock="Right" Width="230"
@@ -180,12 +198,18 @@
                                        Text="{Binding ElementName=DotBorder,Path=Value,StringFormat={}{0:0} px}"/>
                             <Slider x:Name="DotBorder" Minimum="0" Maximum="12" LargeChange="1"/>
                         </DockPanel>
+                        <DockPanel Margin="0,2,0,6">
+                            <TextBlock Width="100" Text="점 외곽 농도"/>
+                            <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
+                                       Text="{Binding ElementName=RimAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
+                            <Slider x:Name="RimAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="점 외곽 농도"/>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <DockPanel>
-                            <TextBlock Width="100" Text="불투명도"/>
+                        <DockPanel x:Name="ImageAlphaPanel" Visibility="Collapsed">
+                            <TextBlock Width="100" Text="이미지 농도"/>
                             <TextBlock DockPanel.Dock="Right" Width="68" TextAlignment="Right" Text="{Binding ElementName=Alpha,Path=Value,StringFormat={}{0:0}%}"/>
                             <Slider x:Name="Alpha" Maximum="100"/>
                         </DockPanel>

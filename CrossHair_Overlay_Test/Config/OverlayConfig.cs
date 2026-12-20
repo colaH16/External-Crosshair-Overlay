@@ -41,7 +41,22 @@ namespace External_Crosshair_Overlay.Config
         public bool LinkDotColors { get; set; }
         [XmlIgnore] public string EffectiveDotColor => LinkDotColors ? Color : DotColor;
         [XmlIgnore] public string EffectiveDotOutlineColor => LinkDotColors ? OutlineColor : DotOutlineColor;
-        public double Opacity { get; set; } = 0.85;
+        // AC-011. XML can supply old and new fields in either order. Only missing
+        // channels use the legacy value; a stored zero is a real choice.
+        double legacy = 0.85;
+        double? lineAlpha, edgeAlpha, dotAlpha, rimAlpha, imageAlpha;
+        static double Clamp(double value) =>
+            double.IsNaN(value) ? 0.85 : Math.Max(0, Math.Min(1, value));
+
+        [XmlElement("Opacity")]
+        public double LegacyOpacity { get => legacy; set => legacy = Clamp(value); }
+        public bool ShouldSerializeLegacyOpacity() => false;
+        public double LineOpacity { get => lineAlpha ?? legacy; set => lineAlpha = Clamp(value); }
+        public double LineOutlineOpacity { get => edgeAlpha ?? legacy; set => edgeAlpha = Clamp(value); }
+        public double DotOpacity { get => dotAlpha ?? legacy; set => dotAlpha = Clamp(value); }
+        public double DotOutlineOpacity { get => rimAlpha ?? legacy; set => rimAlpha = Clamp(value); }
+        public double ImageOpacity { get => imageAlpha ?? legacy; set => imageAlpha = Clamp(value); }
+
         public string Image { get; set; } = "";
         public double ImageScale { get; set; } = 1;
         public SightStyle Copy()
@@ -71,7 +86,11 @@ namespace External_Crosshair_Overlay.Config
             DotColor = source.DotColor;
             Color = source.Color;
             LinkDotColors = source.LinkDotColors;
-            Opacity = source.Opacity;
+            LineOpacity = source.LineOpacity;
+            LineOutlineOpacity = source.LineOutlineOpacity;
+            DotOpacity = source.DotOpacity;
+            DotOutlineOpacity = source.DotOutlineOpacity;
+            ImageOpacity = source.ImageOpacity;
             Image = source.Image;
             ImageScale = source.ImageScale;
         }
@@ -94,7 +113,6 @@ namespace External_Crosshair_Overlay.Config
             if (!ValidColor(DotOutlineColor)) DotOutlineColor = "#000000";
             OutlineThickness = Math.Max(0, Math.Min(MaxOutline, OutlineThickness));
             DotOutlineThickness = Math.Max(0, Math.Min(MaxOutline, DotOutlineThickness));
-            Opacity = double.IsNaN(Opacity) ? 0.85 : Math.Max(0, Math.Min(1, Opacity));
             ImageScale = double.IsNaN(ImageScale) ? 1 : Math.Max(0.01, Math.Min(5, ImageScale));
         }
     }

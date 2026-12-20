@@ -271,7 +271,7 @@ class WindowsSmoke
 
         var overlay = new OverlayCrosshair();
         var sight = (Reticle)overlay.FindName("Sight");
-        var config = new OverlayConfig { Opacity = 1 };
+        var config = new OverlayConfig { LegacyOpacity = 1 };
         sight.Apply(config, null);
         overlay.Track(new WindowInteropHelper(main).Handle, Reach.Monitor);
         Idle();
@@ -329,7 +329,7 @@ class WindowsSmoke
             throw new Exception("Hidden dot must leave no border");
         Console.WriteLine("PASS overlap and hidden outlines");
         // AC-013: removed components must not leave a colored border behind.
-        config = new OverlayConfig { Opacity = 1, ShowTopArm = false };
+        config = new OverlayConfig { LegacyOpacity = 1, ShowTopArm = false };
         pixels = Draw(config);
         if (pixels[1720] != 0 || pixels[1718] != 0 || pixels[center - 20] != violet ||
             pixels[center + 20] != violet || pixels[center + 20*3440] != violet ||
@@ -345,6 +345,15 @@ class WindowsSmoke
         if (Array.FindAll(pixels, x => x != 0).Length != 16 || pixels[center] != violet)
             throw new Exception("Dot alone");
         Console.WriteLine("PASS T shape, dot only and independent outlines");
+        // AC-009/014. A translucent fill never picks up its own black outline.
+        config = new OverlayConfig { LegacyOpacity = 1, DotOpacity = 0.5, LineOpacity = 0.25,
+            OutlineThickness = 3, DotOutlineThickness = 3, Gap = 0 };
+        pixels = Draw(config);
+        if (Math.Abs((int)((uint)pixels[center] >> 24) - 128) > 1 ||
+            Math.Abs((int)((uint)pixels[center + 20] >> 24) - 64) > 1 ||
+            (int)((uint)pixels[center + 3] >> 24) != 255)
+            throw new Exception("Opacity compounded at overlap");
+        Console.WriteLine("PASS independent alpha at overlap");
         Profiles(main);
         app.Shutdown();
     }
