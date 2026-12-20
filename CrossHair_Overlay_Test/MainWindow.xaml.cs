@@ -19,6 +19,10 @@ namespace External_Crosshair_Overlay
     public partial class ECO_MainGUI : Window
     {
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetWindowText(IntPtr window, System.Text.StringBuilder title, int size);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
 
         class Target
@@ -56,6 +60,10 @@ namespace External_Crosshair_Overlay
         readonly BitmapSource[] pictures = new BitmapSource[2];
         bool editingAlternate;
         bool updatingTargets;
+        Dictionary<string, Target> savedTargets;
+        IntPtr observedWindow;
+        bool activationQueued;
+        Func<IntPtr> activationWindow = GetForegroundWindow;
         SightStyle Editing => config.Style(editingAlternate);
         BitmapSource picture
         {
@@ -115,7 +123,7 @@ namespace External_Crosshair_Overlay
             {
                 store = new ConfigSaver(System.Windows.Forms.Application.ExecutablePath,
                     Environment.GetCommandLineArgs().Contains("--documents", StringComparer.OrdinalIgnoreCase));
-                input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, ForegroundChanged, ResyncButtons);
+                input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, WindowChanged, ResyncButtons);
             }
             catch (Exception ex)
             {
@@ -134,8 +142,13 @@ namespace External_Crosshair_Overlay
             }
             LoadProfile(initial);
             Reload(null, null);
-            tracker.Tick += (s, args) => Track();
+            tracker.Tick += (s, args) =>
+            {
+                Track();
+                ObserveWindow(activationWindow());
+            };
             tracker.Start();
+            ObserveWindow(activationWindow());
         }
 
         void OnClosingWindow(object sender, CancelEventArgs e)
@@ -152,9 +165,16 @@ namespace External_Crosshair_Overlay
             overlay.Close();
         }
 
+        bool HasChanges => !ColorsValid || savedSnapshot != ConfigSaver.Snapshot(config);
+
+        // AC-039. Alt+Tab can leave the text in the editor before LostFocus
+        // updates the slider. Do not commit or discard it on activation.
+        bool PendingLength => ArmText.GetBindingExpression(TextBox.TextProperty)?.IsDirty == true ||
+            Validation.GetHasError(ArmText);
+
         bool CanLeaveProfile()
         {
-            if (ColorsValid && savedSnapshot == ConfigSaver.Snapshot(config)) return true;
+            if (!HasChanges) return true;
             var answer = askBeforeLeaving();
             return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && TrySave());
         }
@@ -200,11 +220,11 @@ namespace External_Crosshair_Overlay
 
         void BindTargets(List<Target> list, List<Target> windows)
         {
-            var saved = list.Skip(1).ToDictionary(x => x.Game, StringComparer.OrdinalIgnoreCase);
+            savedTargets = list.Skip(1).ToDictionary(x => x.Game, StringComparer.OrdinalIgnoreCase);
             foreach (var window in windows)
             {
                 Target profile;
-                if (saved.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
+                if (savedTargets.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
                 else list.Add(window);
             }
             var view = new ListCollectionView(list);
@@ -295,7 +315,7 @@ namespace External_Crosshair_Overlay
 
         void Attach(object sender, RoutedEventArgs e) => Open(Targets.SelectedItem as Target);
 
-        void Open(Target item, bool saved = false)
+        void Open(Target item, bool saved = false, Func<IntPtr> activeWindow = null)
         {
             if (item == null) return;
             bool same = SameGame(item.Game);
@@ -307,7 +327,15 @@ namespace External_Crosshair_Overlay
                 SelectCurrent();
                 return;
             }
-            if (!same && !CanLeaveProfile())
+            bool automatic = activeWindow != null;
+            if (!same && automatic && (PendingLength || HasChanges))
+            {
+                Status.Text = item.Game + " 자동 연결 보류  ·  " + (PendingLength
+                    ? "선 길이를 확인하고 Tab을 누른 뒤 저장하세요."
+                    : Profile.Text + " 변경 사항을 먼저 저장하세요.");
+                return;
+            }
+            if (!same && !automatic && !CanLeaveProfile())
             {
                 SelectCurrent();
                 return;
@@ -331,8 +359,10 @@ namespace External_Crosshair_Overlay
                 SelectCurrent();
                 return;
             }
+            // Loading the profile may have outlived the activation that requested it.
+            if (automatic && activeWindow() != item.Handle) return;
             target = item.IsWindow ? item : null;
-            if (!same) LoadProfile(next);
+            if (!same) LoadProfile(next, automatic);
             else
             {
                 SetConnection();
@@ -340,6 +370,19 @@ namespace External_Crosshair_Overlay
                 UpdateOffsets();
                 UpdateVisibility();
                 Track();
+            }
+            if (automatic && target != null)
+            {
+                // The process may have launched since the last manual refresh.
+                var row = savedTargets[item.Game];
+                row.Windows.RemoveAll(x => !x.Alive);
+                if (!row.Windows.Any(x => x.Matches(item)))
+                {
+                    row.AddCandidate(item);
+                    updatingTargets = true;
+                    try { Targets.Items.Refresh(); }
+                    finally { updatingTargets = false; }
+                }
             }
             SelectCurrent();
         }
@@ -357,7 +400,7 @@ namespace External_Crosshair_Overlay
                 config.Game == "Default" ? "새 게임은 기본 설정을 사용합니다." : "게임 실행 없이 설정을 편집합니다.";
         }
 
-        void LoadProfile(OverlayConfig value)
+        void LoadProfile(OverlayConfig value, bool automatic = false)
         {
             loading = true;
             config = value;
@@ -369,8 +412,11 @@ namespace External_Crosshair_Overlay
             EditorChoice.SelectedIndex = 0;
             EditorChoice.IsEnabled = config.UseAlternate;
             LoadMouseRows();
-            pictures[0] = ReadImage(value.Image);
-            pictures[1] = value.UseAlternate ? ReadImage(value.Alternate?.Image) : null;
+            pictures[0] = ReadImage(value.Image, automatic);
+            pictures[1] = value.UseAlternate ? ReadImage(value.Alternate?.Image, automatic) : null;
+            if (automatic && ((pictures[0] == null && !string.IsNullOrWhiteSpace(value.Image)) ||
+                (value.UseAlternate && pictures[1] == null && !string.IsNullOrWhiteSpace(value.Alternate?.Image))))
+                status = value.Game + " 연결됨  ·  이미지 읽기 실패, 기본 도형을 사용합니다.";
             LoadStyle(value);
             loading = false;
             Apply();
@@ -453,6 +499,60 @@ namespace External_Crosshair_Overlay
             plusDown = RawInput.IsDown(0xBB);
             minusDown = RawInput.IsDown(0xBD);
             adjusting = false;
+        }
+
+        void WindowChanged(IntPtr hwnd)
+        {
+            ForegroundChanged(hwnd);
+            ObserveWindow(hwnd);
+        }
+
+        // AC-039. Coalesce WinEvent notifications. Recheck the actual foreground
+        // window on the dispatcher, outside both WM_INPUT and the native callback.
+        void ObserveWindow(IntPtr hwnd)
+        {
+            if (!tracker.IsEnabled || hwnd == observedWindow) return;
+            // Only cache a completed lookup. Hidden startup windows and transient
+            // failures must be eligible on the next tracking tick, even at the same HWND.
+            observedWindow = IntPtr.Zero;
+            if (activationQueued) return;
+            activationQueued = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                activationQueued = false;
+                if (!tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+                IntPtr current = activationWindow();
+                if (current == IntPtr.Zero || !IsWindowVisible(current)) return;
+                int pid, self;
+                GetWindowThreadProcessId(new WindowInteropHelper(this).Handle, out self);
+                if (GetWindowThreadProcessId(current, out pid) == 0) return;
+                if (pid == self || savedTargets.Count == 0 || (current == target?.Handle && pid == target.Id))
+                {
+                    observedWindow = current;
+                    return;
+                }
+                string game;
+                try
+                {
+                    using (var process = Process.GetProcessById(pid)) game = process.ProcessName + ".exe";
+                }
+                catch (ArgumentException) { return; }
+                catch (InvalidOperationException) { return; }
+                catch (Win32Exception) { return; }
+                observedWindow = current;
+                if (!savedTargets.ContainsKey(game)) return;
+                var caption = new System.Text.StringBuilder(512);
+                GetWindowText(current, caption, caption.Capacity);
+                AutoConnect(new Target { Handle = current, Id = pid, Game = game,
+                    Title = game + "  ·  " + caption + "  (" + pid + ")" }, activationWindow);
+            }));
+        }
+
+        void AutoConnect(Target candidate, Func<IntPtr> activeWindow)
+        {
+            if (!savedTargets.ContainsKey(candidate.Game) || candidate.Matches(target) ||
+                candidate.Handle != activeWindow() || !candidate.Alive) return;
+            Open(candidate, true, activeWindow);
         }
 
         void ForegroundChanged(IntPtr hwnd)
@@ -641,7 +741,7 @@ namespace External_Crosshair_Overlay
             Apply();
         }
 
-        BitmapSource ReadImage(string file)
+        BitmapSource ReadImage(string file, bool quiet = false)
         {
             if (string.IsNullOrWhiteSpace(file)) return null;
             try
@@ -659,7 +759,7 @@ namespace External_Crosshair_Overlay
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "이미지 읽기 실패");
+                if (!quiet) MessageBox.Show(this, ex.Message, "이미지 읽기 실패");
                 return null;
             }
         }

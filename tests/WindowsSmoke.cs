@@ -89,6 +89,43 @@ class WindowsSmoke
         Console.WriteLine("PASS preview pixels at max gap, gap placement, both tabs and compact layout");
     }
 
+    // AC-039. Use a real hidden HWND and the dispatcher's observation path.
+    // A visible window in this process is a completed (ignored) observation.
+    static void ObserveStartup(ECO_MainGUI main)
+    {
+        var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var foreground = main.GetType().GetField("activationWindow", fields);
+        var observed = main.GetType().GetField("observedWindow", fields);
+        var observe = main.GetType().GetMethod("ObserveWindow", fields);
+        var queued = main.GetType().GetField("activationQueued", fields);
+        var original = foreground.GetValue(main);
+        var startup = new Window { Width = 128, Height = 128, ShowActivated = false };
+        try
+        {
+            var helper = new WindowInteropHelper(startup);
+            var handle = helper.EnsureHandle();
+            foreground.SetValue(main, new Func<IntPtr>(() => handle));
+            observe.Invoke(main, new object[] { handle });
+            Idle();
+            if ((IntPtr)observed.GetValue(main) == handle)
+                throw new Exception("Hidden startup window was cached");
+            startup.Show();
+            observe.Invoke(main, new object[] { handle });
+            Idle();
+            if (helper.Handle != handle || (IntPtr)observed.GetValue(main) != handle)
+                throw new Exception("Visible startup window was not retried");
+            observe.Invoke(main, new object[] { handle });
+            if ((bool)queued.GetValue(main))
+                throw new Exception("Unchanged window queued another lookup");
+            Console.WriteLine("PASS hidden startup retry on same HWND and completed observation caching");
+        }
+        finally
+        {
+            foreground.SetValue(main, original);
+            startup.Close();
+        }
+    }
+
     // AC-036, AC-043: exercise the real editor against a private throwaway store.
     static void Profiles(ECO_MainGUI main)
     {
@@ -100,7 +137,7 @@ class WindowsSmoke
             var store = new ConfigSaver(Path.Combine(root, "test.exe"), false);
             store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7, LinkDotColors = true,
                 DotColor = "#00ABCD", DotOutlineColor = "#765432" });
-            store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9 });
+            store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9, Reach = Reach.Fixed });
             main.GetType().GetField("store", fields).SetValue(main, store);
             var prompt = main.GetType().GetField("askBeforeLeaving", fields);
             var answer = MessageBoxResult.No;
@@ -215,6 +252,82 @@ class WindowsSmoke
                 store.Load("Default").Thickness != 2 || store.Load("Offline.exe").Thickness != 13)
                 throw new Exception("Save reset profile or changed unrelated values");
             Console.WriteLine("PASS select saved profile directly, save alternate and protect defaults");
+
+            // AC-039. Simulate foreground choices on real live HWNDs without stealing focus.
+            var auto = main.GetType().GetMethod("AutoConnect", fields);
+            var chosen = new WindowInteropHelper(main).Handle;
+            Func<IntPtr> active = () => chosen;
+            var foreign = Activator.CreateInstance(rowType, true);
+            rowType.GetProperty("Game").SetValue(foreign, "Unknown.exe", null);
+            rowType.GetProperty("Id").SetValue(foreign, System.Diagnostics.Process.GetCurrentProcess().Id, null);
+            rowType.GetProperty("Handle").SetValue(foreign, chosen, null);
+            auto.Invoke(main, new object[] { foreign, active });
+            if (attached.GetValue(main) != null || list.SelectedIndex != 2)
+                throw new Exception("Unregistered foreground changed selected profile");
+
+            // AC-036, AC-039. Edit the binding target without firing LostFocus.
+            var arm = (Slider)main.FindName("Arm");
+            var length = (TextBox)main.FindName("ArmText");
+            var binding = length.GetBindingExpression(TextBox.TextProperty);
+            length.SetCurrentValue(TextBox.TextProperty, "173");
+            auto.Invoke(main, new object[] { live, active });
+            if (!binding.IsDirty || arm.Value == 173 || length.Text != "173" ||
+                attached.GetValue(main) != null || list.SelectedIndex != 2 || prompts != 5)
+                throw new Exception("Lost uncommitted length on automatic switch");
+            rowType.GetProperty("Game").SetValue(foreign, "Other.exe", null);
+            auto.Invoke(main, new object[] { foreign, active });
+            if (attached.GetValue(main) != foreign || length.Text != "173" || !binding.IsDirty)
+                throw new Exception("Same game should retain pending length");
+            Click(main, "OpenTarget"); // Both simulated games use the same test HWND.
+            length.SetCurrentValue(TextBox.TextProperty, "bad");
+            binding.UpdateSource();
+            auto.Invoke(main, new object[] { live, active });
+            if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 5 ||
+                attached.GetValue(main) != null || list.SelectedIndex != 2)
+                throw new Exception("Invalid length must block switching games");
+            length.SetCurrentValue(TextBox.TextProperty, "173");
+            binding.UpdateSource();
+            if (arm.Value != 173 || Validation.GetHasError(length)) throw new Exception("Length correction");
+            Click(main, "SaveProfile");
+            if (store.Load("Other.exe").Alternate.Length != 173) throw new Exception("Corrected length save");
+            Console.WriteLine("PASS pending length, same game, invalid input and correction");
+
+            weight.Value = 18;
+            auto.Invoke(main, new object[] { live, active });
+            if (prompts != 5 || attached.GetValue(main) != null || weight.Value != 18 ||
+                store.Load("Other.exe").Alternate.Thickness != 17 || list.SelectedIndex != 2)
+                throw new Exception("Auto-connect prompted or lost pending edit");
+            Click(main, "SaveProfile");
+            int probes = 0;
+            Func<IntPtr> stale = () => ++probes == 1 ? chosen : IntPtr.Zero;
+            auto.Invoke(main, new object[] { live, stale });
+            if (attached.GetValue(main) != null || list.SelectedIndex != 2)
+                throw new Exception("Stale activation attached");
+            auto.Invoke(main, new object[] { live, active });
+            if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 ||
+                connect.Visibility != Visibility.Visible || prompts != 5)
+                throw new Exception("Missing auto connection to registered game");
+            Console.WriteLine("PASS automatic connection, stale focus, unregistered window and dirty profile guard");
+
+            var second = new Window { Width = 128, Height = 128, ShowActivated = false };
+            second.Show();
+            chosen = new WindowInteropHelper(second).Handle;
+            var sibling = Activator.CreateInstance(rowType, true);
+            rowType.GetProperty("Game").SetValue(sibling, "Offline.exe", null);
+            rowType.GetProperty("Id").SetValue(sibling, System.Diagnostics.Process.GetCurrentProcess().Id, null);
+            rowType.GetProperty("Handle").SetValue(sibling, chosen, null);
+            weight.Value = 15;
+            auto.Invoke(main, new object[] { sibling, active });
+            if (attached.GetValue(main) != sibling || weight.Value != 15 || list.SelectedIndex != 1 || prompts != 5)
+                throw new Exception("Same EXE activation lost unsaved values");
+            Click(main, "SaveProfile");
+            if (attached.GetValue(main) != sibling || store.Load("Offline.exe").Thickness != 15)
+                throw new Exception("Connected save detached");
+            second.Close();
+            main.GetType().GetMethod("Track", fields).Invoke(main, null);
+            if (attached.GetValue(main) != null || list.SelectedIndex != 1)
+                throw new Exception("Closed game must detach but keep editor");
+            Console.WriteLine("PASS same EXE activation, connected save and game exit");
             main.Close();
             if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
@@ -538,6 +651,7 @@ class WindowsSmoke
         config.ShowLineOutline = false;
         if (Draw(config)[center+3] != 0) throw new Exception("hidden ring");
         Console.WriteLine("PASS independent AA, 1px arms, ring and dot switch");
+        ObserveStartup(main);
         Profiles(main);
         app.Shutdown();
     }

@@ -120,7 +120,7 @@
                         </DockPanel>
                         <DockPanel Margin="0,0,0,3">
                             <TextBlock Text="한쪽 길이 (px)" Width="100"/>
-                            <TextBox DockPanel.Dock="Right" Width="60" Margin="6,0,0,0" Padding="4,2"
+                            <TextBox x:Name="ArmText" DockPanel.Dock="Right" Width="60" Margin="6,0,0,0" Padding="4,2"
                                      TextAlignment="Right" VerticalContentAlignment="Center"
                                      IsEnabled="{Binding ElementName=Arm,Path=IsEnabled}" ToolTip="1–4096 px"
                                      Text="{Binding ElementName=Arm,Path=Value,Mode=TwoWay,UpdateSourceTrigger=LostFocus}"/>
