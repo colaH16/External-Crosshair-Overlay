@@ -1,88 +1,63 @@
-﻿using System.IO;
-using System.Linq;
-using System.Runtime.Serialization.Formatters.Binary;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Xml;
+using System.Xml.Serialization;
 
 namespace External_Crosshair_Overlay.Config
 {
-    public class ConfigSaver
+    public sealed class ConfigSaver
     {
-        public string DefaultSavePath { get; private set; } = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData) + "\\CrosshairOverlay";
+        static readonly XmlSerializer Serializer = new XmlSerializer(typeof(List<OverlayConfig>));
+        public string FilePath { get; }
 
-        public ConfigSaver()
+        public ConfigSaver(string executable, bool documents)
         {
-            if (!Directory.Exists(DefaultSavePath))
+            FilePath = Path.ChangeExtension(executable, ".conf");
+            if (documents)
             {
-                Directory.CreateDirectory(DefaultSavePath);
+                var root = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (string.IsNullOrEmpty(root)) throw new DirectoryNotFoundException("Documents");
+                FilePath = Path.Combine(root, "CrosshairOverlay", Path.GetFileName(FilePath));
             }
         }
 
-        public void SaveConfig(OverlayConfig overlayConfig)
+        List<OverlayConfig> Read()
         {
-            //var fileName = (from x in overlayConfig.ProcessFilePath.Split('\\')
-            //                where !string.IsNullOrWhiteSpace(x)
-            //                select x).LastOrDefault();
-            string[] s = overlayConfig.FileName.Split('(');
-            string fileName = s[0];
-            for (int i = 1; i < s.Length - 1; i++)
-            {
-                fileName = fileName + '(' + s[i];
-            }
-
-            //var fileSize = new FileInfo(overlayConfig.ProcessFilePath).Length;
-            //fileName += fileSize;
-
-            var targetFile = DefaultSavePath + "\\" + fileName + ".eoc";
-
-            if (File.Exists(targetFile))
-            {
-                var asdasd = new FileInfo(targetFile).FullName;
-                File.Delete(targetFile);
-            }
-
-            using (var fStream = File.Create(targetFile))
-            {
-                var formatter = new BinaryFormatter();
-                formatter.Serialize(fStream, overlayConfig);
-                fStream.Close();
-            }
+            if (!File.Exists(FilePath)) return new List<OverlayConfig>();
+            var options = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024 };
+            using (var reader = XmlReader.Create(FilePath, options))
+                return (List<OverlayConfig>)Serializer.Deserialize(reader);
         }
 
-        public OverlayConfig GetConfig(string processName, string processFilePath)
+        public OverlayConfig Load(string game)
         {
-            //var fileName = (from x in processName.Split('(')
-            //                where !string.IsNullOrWhiteSpace(x)
-            //                select x).LastOrDefault();
-            string[] s = processName.Split('(');
-            string fileName = s[0];
-            for (int i = 1; i < s.Length - 1; i++) {
-                fileName = fileName + '(' + s[i];
-            }
-            //var fileSize = new FileInfo(processFilePath).Length;
-            //fileName += fileSize;
+            var profiles = Read();
+            var config = profiles.Find(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase))
+                ?? profiles.Find(x => x?.Game == "Default") ?? new OverlayConfig();
+            config.Game = game;
+            config.Normalize();
+            return config;
+        }
 
-            var retThis = new OverlayConfig();
-            var targetFile = DefaultSavePath + "\\" + fileName + ".eoc";
-            if (!File.Exists(targetFile))
-            {
-                retThis.ProcessFilePath = processFilePath;
-                return retThis;
-            }
-
+        public void Save(OverlayConfig config)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+            // Read again to preserve other games, including edits made outside the app.
+            // A malformed file must never be silently replaced with a single profile.
+            var profiles = Read();
+            profiles.RemoveAll(x => string.Equals(x?.Game, config.Game, StringComparison.OrdinalIgnoreCase));
+            profiles.Add(config);
+            string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var fStream = File.OpenRead(targetFile))
-                {
-                    var formatter = new BinaryFormatter();
-                    retThis = (OverlayConfig)formatter.Deserialize(fStream);
-                    fStream.Close();
-                }
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    Serializer.Serialize(output, profiles);
+                if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
+                else File.Move(temp, FilePath);
             }
-            catch
-            {
-                retThis.ProcessFilePath = processFilePath;
-            }
-
-            return retThis;
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
     }
 }

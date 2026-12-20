@@ -1,446 +1,339 @@
-﻿using External_Crosshair_Overlay.Config;
+using External_Crosshair_Overlay.Config;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
-using System.Threading;
+using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace External_Crosshair_Overlay
 {
-    /// <summary>
-    /// Interaction logic for MainWindow.xaml
-    /// </summary>
     public partial class ECO_MainGUI : Window
     {
-        #region Variables
-        // global level crosshair window
-        OverlayCrosshair crosshairOverlayWindow = new OverlayCrosshair();
-        // global level app-config saver/loader
-        ConfigSaver configSaver = new ConfigSaver();
-        // global low-level keyboard hook
-        KeyboardHook kHook;
-        MouseHook mHook;
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
 
-        List<Process> allRunningProcesses;
-        List<string> nonEmptyWindowNames = new List<string>();
-        List<Color> crosshairColors = new List<Color>();
-        List<string> crosshairColorNames = new List<string>();
-        string attachedProcessFilePath = "";
-        int offsetX = 0;
-        int offsetY = 0;
-        float minCrosshairScale = 0.0001F;
-        float maxCrosshairScale = 50;
-
-        public int OffsetX
+        class Target
         {
-            get
+            public string Title { get; set; }
+            public string Game { get; set; }
+            public IntPtr Handle { get; set; }
+            public int Id { get; set; }
+            public bool Alive
             {
-                return offsetX;
-            }
-            set
-            {
-                offsetX = value;
-                SetOffsets();
-            }
-        }
-
-        public int OffsetY
-        {
-            get
-            {
-                return offsetY;
-            }
-            set
-            {
-                offsetY = value;
-                SetOffsets();
-            }
-        }
-
-        bool isAttachedToSomeProcess = false;
-        #endregion
-
-        /// <summary>
-        /// Default constructor
-        /// </summary>
-        public ECO_MainGUI()
-        {
-            InitializeComponent();
-        }
-
-        #region Event Handling
-
-        private void Window_Loaded(object sender, RoutedEventArgs e)
-        {
-            // loads all the crosshair colors
-            LoadColors();
-            // load all the processes
-            LoadProcesses();
-            minCrosshairScale = Convert.ToSingle(sldr_CrosshairScale.Minimum);
-            maxCrosshairScale = Convert.ToSingle(sldr_CrosshairScale.Maximum);
-            // attaching to event the handler
-            crosshairOverlayWindow.AttachedToProcessComplete += AttachingToProcessComplete;
-            // display the transparent crosshair window
-            crosshairOverlayWindow.Show();
-            // initializing all hotkeys
-            kHook = new KeyboardHook();
-            kHook.KeyCombinationPressed += KHook_KeyCombinationPressed;
-
-            mHook = new MouseHook();
-            //mHook.StartHook(crosshairOverlayWindow);
-            mHook.StartHook(crosshairOverlayWindow, sldr_Opacity.Value);
-        }
-
-        /// <summary>
-        /// Event triggered from keyboard-hook in case a key is pressed
-        /// </summary>
-        /// <param name="keyPressed">The key that was pressed</param>
-        private void KHook_KeyCombinationPressed(Key keyPressed)
-        {
-            if (isAttachedToSomeProcess)
-            {
-                if (keyPressed == Key.OemMinus)
+                get
                 {
-                    crosshairOverlayWindow.ToggleOffsetSetupMode();
-                }
-
-                if (keyPressed == Key.OemPlus)
-                {
-                    crosshairOverlayWindow.ToggleOverlayOpacity();
-                    Dispatcher.Invoke(() =>
-                    {
-                        SetTitle();
-                    });
-                }
-
-                if (crosshairOverlayWindow.OffsetSetupMode)
-                {
-                    if (keyPressed == Key.Up)
-                    {
-                        OffsetY = crosshairOverlayWindow.MoveCrosshairUp();
-                    }
-                    else if (keyPressed == Key.Down)
-                    {
-                        OffsetY = crosshairOverlayWindow.MoveCrosshairDown();
-                    }
-                    else if (keyPressed == Key.Left)
-                    {
-                        OffsetX = crosshairOverlayWindow.MoveCrosshairLeft();
-                    }
-                    else if (keyPressed == Key.Right)
-                    {
-                        OffsetX = crosshairOverlayWindow.MoveCrosshairRight();
-                    }
-                    else if (keyPressed == Key.W)
-                    {
-                        OffsetY = crosshairOverlayWindow.MoveCrosshairUp(true);
-                    }
-                    else if (keyPressed == Key.S)
-                    {
-                        OffsetY = crosshairOverlayWindow.MoveCrosshairDown(true);
-                    }
-                    else if (keyPressed == Key.A)
-                    {
-                        OffsetX = crosshairOverlayWindow.MoveCrosshairLeft(true);
-                    }
-                    else if (keyPressed == Key.D)
-                    {
-                        OffsetX = crosshairOverlayWindow.MoveCrosshairRight(true);
-                    }
+                    int pid;
+                    return GetWindowThreadProcessId(Handle, out pid) != 0 && pid == Id;
                 }
             }
         }
 
-        private void ReloadProcesses_Click(object sender, RoutedEventArgs e)
+        readonly OverlayCrosshair overlay = new OverlayCrosshair();
+        readonly DispatcherTimer tracker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        readonly Dictionary<string, string> palette = new Dictionary<string, string> {
+            { "바이올렛", "#C020FF" }, { "마젠타", "#FF00B8" }, { "시안", "#00DEFF" },
+            { "화이트", "#FFFFFF" }, { "블랙", "#000000" }, { "레드", "#FF0000" },
+            { "블루", "#0000FF" }, { "아쿠아", "#00FFFF" }, { "연보라", "#EE82EE" },
+            { "브라운", "#A52A2A" }, { "슬레이트", "#708090" }, { "초콜릿", "#D2691E" },
+            { "크림슨", "#DC143C" }, { "연두", "#90EE90" }, { "적갈색", "#800000" },
+            { "옐로 그린", "#9ACD32" }
+        };
+        ConfigSaver store;
+        OverlayConfig config;
+        BitmapSource picture;
+        RawInput input;
+        Target target;
+        InputState state = new InputState();
+        bool loading = true, adjusting, plusDown, minusDown;
+
+        public ECO_MainGUI() { InitializeComponent(); }
+
+        void OnLoad(object sender, RoutedEventArgs e)
         {
-            LoadProcesses();
+            try
+            {
+                store = new ConfigSaver(System.Windows.Forms.Application.ExecutablePath,
+                    Environment.GetCommandLineArgs().Contains("--documents", StringComparer.OrdinalIgnoreCase));
+                input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "시작 실패");
+                Close();
+                return;
+            }
+            PathText.Text = store.FilePath;
+            PathText.ToolTip = store.FilePath;
+            Colors.ItemsSource = palette;
+            Reload(null, null);
+            LoadProfile(null);
+            tracker.Tick += (s, args) => Track();
+            tracker.Start();
         }
 
-        private void LoadSelectedProcess_Click(object sender, RoutedEventArgs e)
+        void OnClosingWindow(object sender, CancelEventArgs e)
         {
-            // if selected combo box item isn't empty(empty one is at index -1)
-            if (cmb_Processes.SelectedIndex >= 0)
+            tracker.Stop();
+            input?.Dispose();
+            overlay.Close();
+        }
+
+        void Reload(object sender, RoutedEventArgs e)
+        {
+            var list = new List<Target> { new Target { Title = "기본 설정  ·  게임 연결 해제", Game = "Default" } };
+            IntPtr mine = new WindowInteropHelper(this).Handle;
+            foreach (var p in Process.GetProcesses())
+            using (p)
             {
-                var process = allRunningProcesses[cmb_Processes.SelectedIndex];
-                if (!process.HasExited)
+                try
                 {
-                    crosshairOverlayWindow.AttachToProcess(process);
+                    var h = p.MainWindowHandle;
+                    if (h == IntPtr.Zero || h == mine || string.IsNullOrWhiteSpace(p.MainWindowTitle)) continue;
+                    list.Add(new Target { Id = p.Id, Handle = h, Game = p.ProcessName + ".exe",
+                        Title = p.ProcessName + ".exe  ·  " + p.MainWindowTitle });
                 }
-                else
-                {
-                    MessageBox.Show("The selected process has exited. Please \"Reload Processes\" and select the process again.", "Process Exited", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
+                catch (InvalidOperationException) { } // Exited while enumerating.
+                catch (Win32Exception) { }
+            }
+            Targets.ItemsSource = list;
+            Targets.SelectedIndex = Math.Max(0, list.FindIndex(x => x.Handle == target?.Handle));
+        }
+
+        void Attach(object sender, RoutedEventArgs e)
+        {
+            var item = Targets.SelectedItem as Target;
+            if (item == null) return;
+            if (item.Handle != IntPtr.Zero && !item.Alive)
+            {
+                Status.Text = "종료된 게임이야. 목록을 새로 고쳐줘.";
+                return;
+            }
+            LoadProfile(item.Handle == IntPtr.Zero ? null : item);
+        }
+
+        void LoadProfile(Target next)
+        {
+            string name = next?.Game ?? "Default";
+            OverlayConfig value;
+            try { value = store.Load(name); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message, "설정 읽기 실패");
+                value = new OverlayConfig { Game = name };
+            }
+            loading = true;
+            target = next;
+            config = value;
+            adjusting = plusDown = minusDown = false;
+            state = new InputState();
+            state.Buttons(RawInput.CurrentButtons());
+            Profile.Text = target?.Game ?? "기본 설정";
+            Mode.SelectedIndex = (int)value.Reach;
+            Arm.Value = value.Length;
+            Weight.Value = value.Thickness;
+            Gap.Value = value.Gap;
+            Dot.Value = value.DotSize;
+            Alpha.Value = value.Opacity * 100;
+            Scale.Value = value.ImageScale * 100;
+            Outline.IsChecked = value.Outline;
+            Hex.Text = value.Color;
+            SelectMatchingColor();
+            picture = null;
+            if (!string.IsNullOrWhiteSpace(value.Image)) ReadImage(value.Image);
+            loading = false;
+            Apply();
+            Status.Text = target == null ? "새 게임은 기본 설정을 사용합니다." : "게임별 설정을 사용합니다.";
+        }
+
+        void Track()
+        {
+            if (target != null && !target.Alive)
+            {
+                target = null;
+                Profile.Text = config.Game + "  ·  연결 종료";
+                adjusting = false;
+                Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
+            }
+            overlay.Track(target?.Handle ?? IntPtr.Zero, config.Reach);
+        }
+
+        void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
+        void Changed(object sender, RoutedEventArgs e) => Apply();
+
+        void ChooseColor(object sender, SelectionChangedEventArgs e)
+        {
+            if (loading || Colors.SelectedIndex < 0) return;
+            Hex.Text = ((KeyValuePair<string, string>)Colors.SelectedItem).Value;
+        }
+
+        void SelectMatchingColor()
+        {
+            Colors.SelectedIndex = palette.Values.ToList().FindIndex(
+                value => string.Equals(value, Hex.Text, StringComparison.OrdinalIgnoreCase));
+        }
+
+        void HexChanged(object sender, TextChangedEventArgs e)
+        {
+            if (loading) return;
+            SelectMatchingColor();
+            Apply();
+        }
+
+        void Apply()
+        {
+            if (loading) return;
+            config.Reach = (Reach)Mode.SelectedIndex;
+            config.Length = (int)Arm.Value;
+            config.Thickness = (int)Weight.Value;
+            config.Gap = (int)Gap.Value;
+            config.DotSize = (int)Dot.Value;
+            config.Outline = Outline.IsChecked == true;
+            config.Opacity = Alpha.Value / 100;
+            config.ImageScale = Scale.Value / 100;
+            if (OverlayConfig.ValidColor(Hex.Text)) config.Color = Hex.Text;
+            Arm.IsEnabled = config.Reach == Reach.Fixed;
+            Lines.IsEnabled = picture == null;
+            ScalePanel.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
+            PictureName.Text = picture == null ? "기본 십자선" : Path.GetFileName(config.Image);
+            Preview.Apply(config, picture, true);
+            overlay.Sight.Apply(config, picture);
+            UpdateOffsets();
+            UpdateVisibility();
+            Track();
+            Status.Text = "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다.";
+        }
+
+        void Save(object sender, RoutedEventArgs e)
+        {
+            if (!OverlayConfig.ValidColor(Hex.Text))
+            {
+                Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
+                return;
+            }
+            try
+            {
+                store.Save(config);
+                Status.Text = "저장 완료  ·  " + config.Game;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message +
+                    "\n쓰기 가능한 폴더로 옮기거나 --documents 옵션으로 실행하세요.", "저장 실패");
             }
         }
 
-        private void Window_Unloaded(object sender, RoutedEventArgs e)
+        void ChooseImage(object sender, RoutedEventArgs e)
         {
-            Environment.Exit(0);
+            var dlg = new Microsoft.Win32.OpenFileDialog {
+                Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" };
+            if (dlg.ShowDialog(this) == true && ReadImage(dlg.FileName)) Apply();
         }
 
-        private void ChangeCrosshairColor_Click(object sender, RoutedEventArgs e)
+        bool ReadImage(string file)
         {
-            if (cmb_color.SelectedIndex >= 0)
+            try
             {
-                crosshairOverlayWindow.SetCrosshairColor = crosshairColors[cmb_color.SelectedIndex];
+                using (var stream = File.OpenRead(file))
+                {
+                    var img = new BitmapImage();
+                    img.BeginInit();
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.StreamSource = stream;
+                    img.EndInit();
+                    img.Freeze();
+                    picture = img;
+                    config.Image = file;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "이미지 읽기 실패");
+                return false;
             }
         }
 
-        private void CrosshairScale_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        void ResetImage(object sender, RoutedEventArgs e)
         {
-            crosshairOverlayWindow.SetCrosshairScale((float)e.NewValue);
-            SetTitle();
+            picture = null;
+            config.Image = "";
+            Apply();
         }
 
-        private void CrosshairTransparency_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        void Buttons(int flags)
         {
-            crosshairOverlayWindow.SetCrosshairTransparency = (double)e.NewValue;
-            //mHook.SetTransparency = (double)e.NewValue;
+            bool before = state.Visible;
+            state.Buttons(flags);
+            if (before != state.Visible) UpdateVisibility();
         }
 
-        /// <summary>
-        /// Custom event triggered from the global <see cref="OverlayCrosshair"/> window
-        /// </summary>
-        /// <param name="processName">The name of the process' exe file</param>
-        private void AttachingToProcessComplete(string processName, string processFilePath)
+        void UpdateVisibility()
         {
-            Dispatcher.Invoke(() =>
+            overlay.Sight.Visibility = state.Visible ? Visibility.Visible : Visibility.Hidden;
+            overlay.Adjust.Visibility = adjusting && state.Visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnKey(int key, bool down)
+        {
+            const int plus = 0xBB, minus = 0xBD;
+            if (!down)
             {
-                if (lbl_attachTo.Content.ToString() != processName)
-                    lbl_attachTo.Content = processName;
-                if (processName != "None")
-                {
-                    var config = configSaver.GetConfig(processName, processFilePath);
-
-                    // set color
-                    cmb_color.SelectedIndex = config.CrosshairColorIndex;
-                    if (cmb_color.SelectedIndex >= 0)
-                    {
-                        crosshairOverlayWindow.SetCrosshairColor = crosshairColors[cmb_color.SelectedIndex];
-                    }
-
-                    // set opacity value
-                    sldr_Opacity.Value = config.CrosshairOpacity;
-                    crosshairOverlayWindow.SetCrosshairTransparency = sldr_Opacity.Value;
-                    mHook.SetTransparency = sldr_Opacity.Value;
-
-                    // set crosshair scale
-                    if (config.CrosshairScale >= minCrosshairScale && config.CrosshairScale <= maxCrosshairScale)
-                    {
-                        crosshairOverlayWindow.SetCrosshairScale(config.CrosshairScale);
-                        sldr_CrosshairScale.Value = crosshairOverlayWindow.CrosshairScale;
-                    }
-
-                    // set crosshair mode+picture
-                    if (crosshairOverlayWindow.SetCrosshairPic(config.CrosshairFileLocation))
-                    {
-                        var justFileName = (from x in config.CrosshairFileLocation.Split('\\')
-                                            where !string.IsNullOrWhiteSpace(x)
-                                            select x).LastOrDefault();
-
-                        if (!String.IsNullOrWhiteSpace(justFileName))
-                            lbl_crosshair_pic.Content = justFileName;
-                        else if (String.IsNullOrWhiteSpace(justFileName))
-                            lbl_crosshair_pic.Content = "Default";
-                        else
-                            lbl_crosshair_pic.Content = "Img_File_With_Invalid_Name";
-                        cmb_color.IsEnabled = lbl_crosshair_pic.Content.ToString() == "Default";
-                        btn_SetColor.IsEnabled = lbl_crosshair_pic.Content.ToString() == "Default";
-                    }
-
-                    // set crosshair offsets
-                    OffsetX = config.OffsetX;
-                    OffsetY = config.OffsetY;
-                    crosshairOverlayWindow.SetCrosshairOffsets(OffsetX, OffsetY);
-
-                    attachedProcessFilePath = processFilePath;
-                    isAttachedToSomeProcess = true;
-                    btn_saveConfig.IsEnabled = true;
-
-                    SetTitle();
-                }
-                else
-                {
-                    attachedProcessFilePath = "";
-                    isAttachedToSomeProcess = false;
-                    btn_saveConfig.IsEnabled = false;
-                }
-            });
-        }
-
-        private void btn_resetPic_Click(object sender, RoutedEventArgs e)
-        {
-            if (crosshairOverlayWindow.SetCrosshairPic(""))
+                if (key == plus) plusDown = false;
+                if (key == minus) minusDown = false;
+                return;
+            }
+            if (target == null || (!adjusting && key != plus && key != minus)
+                || GetForegroundWindow() != target.Handle) return;
+            if (key == plus && !plusDown)
             {
-                lbl_crosshair_pic.Content = "Default";
-                cmb_color.IsEnabled = true;
-                btn_SetColor.IsEnabled = true;
+                plusDown = true;
+                state.Toggle();
+                UpdateVisibility();
+            }
+            else if (key == minus && !minusDown)
+            {
+                minusDown = true;
+                adjusting = !adjusting;
+                UpdateVisibility();
+            }
+            else if (adjusting)
+            {
+                switch (key)
+                {
+                    case 0x25: config.OffsetX--; break;
+                    case 0x26: config.OffsetY--; break;
+                    case 0x27: config.OffsetX++; break;
+                    case 0x28: config.OffsetY++; break;
+                    case 'A': config.OffsetX -= 10; break;
+                    case 'W': config.OffsetY -= 10; break;
+                    case 'D': config.OffsetX += 10; break;
+                    case 'S': config.OffsetY += 10; break;
+                    default: return;
+                }
+                config.OffsetX = OverlayConfig.LimitOffset(config.OffsetX);
+                config.OffsetY = OverlayConfig.LimitOffset(config.OffsetY);
+                UpdateOffsets();
             }
         }
 
-        private void btn_loadPic_Click(object sender, RoutedEventArgs e)
+        void Recenter(object sender, RoutedEventArgs e)
         {
-            // Create OpenFileDialog
-            Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog
-            {
-                // Set filter for file extension and default file extension
-                DefaultExt = ".png",
-                Filter = "PNG Files (*.png)|*.png|JPEG Files (*.jpeg)|*.jpeg|JPG Files (*.jpg)|*.jpg|GIF Files (*.gif)|*.gif|BMP Files (*.bmp)|*.bmp|All Files (*.*)|*.*"
-            };
-
-            // Display OpenFileDialog by calling ShowDialog method
-            var result = dlg.ShowDialog();
-
-            // Get the selected file name
-            if (result == true)
-            {
-                // Open document
-                var fileName = dlg.FileName;
-                if (crosshairOverlayWindow.SetCrosshairPic(fileName))
-                {
-                    var justFileName = (from x in fileName.Split('\\')
-                                        where !string.IsNullOrWhiteSpace(x)
-                                        select x).LastOrDefault();
-                    if (!String.IsNullOrWhiteSpace(justFileName))
-                        lbl_crosshair_pic.Content = justFileName;
-                    else
-                        lbl_crosshair_pic.Content = "Img_File_With_Invalid_Name";
-                    cmb_color.IsEnabled = false;
-                    btn_SetColor.IsEnabled = false;
-                }
-            }
+            config.OffsetX = config.OffsetY = 0;
+            Apply();
         }
 
-        private void btn_saveConfig_Click(object sender, RoutedEventArgs e)
+        void UpdateOffsets()
         {
-            var config = new OverlayConfig()
-            {
-                FileName = lbl_attachTo.Content.ToString(),
-                ProcessFilePath = attachedProcessFilePath,
-                CrosshairColorIndex = cmb_color.SelectedIndex,
-                CrosshairFileLocation = crosshairOverlayWindow.CrosshairImagePath,
-                CrosshairOpacity = sldr_Opacity.Value,
-                CrosshairScale = crosshairOverlayWindow.CrosshairScale,
-                OffsetX = OffsetX,
-                OffsetY = OffsetY
-            };
-
-            configSaver.SaveConfig(config);
-
-            MessageBox.Show("Config saved successfully");
+            Offsets.Text = $"중앙 위치   X {config.OffsetX} px    Y {config.OffsetY} px";
+            overlay.Help.Text = Offsets.Text + "    ·    방향키 1 px / WASD 10 px / - 종료";
+            overlay.Sight.InvalidateVisual();
         }
-
-        #endregion
-
-        #region Custom Methods
-
-        /// <summary>
-        /// Loads all the processes & updates the total processes label
-        /// </summary>
-        private void LoadProcesses()
-        {
-            nonEmptyWindowNames.Clear();
-            lbl_procCount.Content = "Loading...";
-
-            // re-load all the processes in another thread to avoid GUI lag
-            var processLoadThread = new Thread(Thread_LoadProcess);
-            processLoadThread.Start();
-        }
-
-        /// <summary>
-        /// This method must run in seperate thread
-        /// </summary>
-        private void Thread_LoadProcess()
-        {
-            // only collect process with a valid window title
-            allRunningProcesses = (from process in Process.GetProcesses()
-                                   where process.MainWindowHandle != IntPtr.Zero && !String.IsNullOrWhiteSpace(process.MainWindowTitle) && process.MainWindowTitle != "External Crosshair Overlay by gmastergreatee"
-                                   select process).ToList();
-
-            // change the gui in accordance with the data collected
-            Dispatcher.Invoke(() =>
-            {
-                // set the combo-box source to list of "Window Titles"
-                nonEmptyWindowNames = (from process in allRunningProcesses
-                                       select process.MainWindowTitle).ToList();
-                cmb_Processes.ItemsSource = nonEmptyWindowNames;
-                // update the found process count
-                lbl_procCount.Content = allRunningProcesses.Count;
-            });
-        }
-
-        /// <summary>
-        /// Loads the color collection
-        /// </summary>
-        private void LoadColors()
-        {
-            // Black color
-            crosshairColorNames.Add("Black");
-            crosshairColors.Add(Colors.Black);
-
-            // Red color
-            crosshairColorNames.Add("Red");
-            crosshairColors.Add(Colors.Red);
-
-            // Blue color
-            crosshairColorNames.Add("Blue");
-            crosshairColors.Add(Colors.Blue);
-
-            // Aqua color
-            crosshairColorNames.Add("Aqua");
-            crosshairColors.Add(Colors.Aqua);
-
-            // Violet color
-            crosshairColorNames.Add("Violet");
-            crosshairColors.Add(Colors.Violet);
-
-            // Brown color
-            crosshairColorNames.Add("Brown");
-            crosshairColors.Add(Colors.Brown);
-
-            // SlateGray color
-            crosshairColorNames.Add("SlateGray");
-            crosshairColors.Add(Colors.SlateGray);
-
-            // Chocolate color
-            crosshairColorNames.Add("Chocolate");
-            crosshairColors.Add(Colors.Chocolate);
-
-            // Crimson color
-            crosshairColorNames.Add("Crimson");
-            crosshairColors.Add(Colors.Crimson);
-
-            // LightGreen color
-            crosshairColorNames.Add("LightGreen");
-            crosshairColors.Add(Colors.LightGreen);
-
-            // Maroon color
-            crosshairColorNames.Add("Maroon");
-            crosshairColors.Add(Colors.Maroon);
-
-            // YellowGreen color
-            crosshairColorNames.Add("YellowGreen");
-            crosshairColors.Add(Colors.YellowGreen);
-
-            cmb_color.ItemsSource = crosshairColorNames;
-            cmb_color.SelectedIndex = 0;
-        }
-
-        /// <summary>
-        /// Sets the content of the offsets label
-        /// </summary>
-        private void SetOffsets()
-        {
-            lbl_offsets.Content = offsetX + ", " + offsetY + " (x, y from center)";
-        }
-
-        private void SetTitle()
-        {
-            ECOWindow.Title = "ECO by gmastergreatee - " + sldr_CrosshairScale.Value.ToString("n2") + " - [" + (!crosshairOverlayWindow.CrosshairToggled ? "Visible" : "Hidden") + "]";
-        }
-        #endregion
     }
 }
