@@ -89,6 +89,58 @@ class WindowsSmoke
         Console.WriteLine("PASS preview pixels at max gap, gap placement, both tabs and compact layout");
     }
 
+    // AC-004. InvalidateVisual invalidates arrange. Repeated idle center updates
+    // should not do that, while moving by one physical pixel must invalidate it.
+    static void StationaryReticle()
+    {
+        var sight = new Reticle();
+        sight.Apply(new OverlayConfig(), null);
+        sight.Center(120, 80);
+        sight.Measure(new Size(240, 160));
+        sight.Arrange(new Rect(0, 0, 240, 160));
+        for (int i = 0; i < 100; i++) sight.Center(120, 80);
+        if (!sight.IsArrangeValid) throw new Exception("Stationary center invalidated");
+        sight.Center(121, 80);
+        if (sight.IsArrangeValid) throw new Exception("Moving center failed to invalidate");
+        Console.WriteLine("PASS stationary center and one pixel movement");
+    }
+
+    // AC-018. Exercise actual mapping and UI actions after the focus check,
+    // without synthesizing OS input or relying on the CI foreground window.
+    static void PositionKeys(ECO_MainGUI main, OverlayConfig settings, InputState state)
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var apply = main.GetType().GetMethod("ApplyShortcut", flags);
+        var bindings = new ShortcutBindings(settings.Shortcuts);
+        Action<int> press = key =>
+        {
+            var action = bindings.Press(key, 0);
+            apply.Invoke(main, new object[] { action, System.Diagnostics.Stopwatch.GetTimestamp() });
+            bindings.Release(key);
+        };
+        int x = settings.OffsetX, y = settings.OffsetY;
+        press(0xBB);
+        if (state.Visible) throw new Exception("Visibility toggle did not hide");
+        press(0xBB);
+        press(0x27);
+        if (!state.Visible || settings.OffsetX != x) throw new Exception("Moved outside adjust mode");
+        press(0xBD);
+        press(0x27);
+        press(0x26);
+        if (settings.OffsetX != x + 1 || settings.OffsetY != y - 1) throw new Exception("One pixel step");
+        press('A');
+        press('S');
+        if (settings.OffsetX != x - 9 || settings.OffsetY != y + 9) throw new Exception("Ten pixel step");
+        press('D');
+        press('W');
+        press(0x25);
+        press(0x28);
+        press(0xBD);
+        press('W');
+        if (settings.OffsetX != x || settings.OffsetY != y) throw new Exception("Adjustment did not end");
+        Console.WriteLine("PASS visibility and position mode, arrows and WASD");
+    }
+
     // AC-039. Use a real hidden HWND and the dispatcher's observation path.
     // A visible window in this process is a completed (ignored) observation.
     static void ObserveStartup(ECO_MainGUI main)
@@ -519,6 +571,7 @@ class WindowsSmoke
             throw new Exception("Incorrect window title: " + main.Title);
         Console.WriteLine("PASS launch version and build identity: " + main.Title);
 
+        StationaryReticle();
         Layout(main);
         var mode = (ComboBox)main.FindName("Mode");
         var arm = (Slider)main.FindName("Arm");
@@ -534,6 +587,7 @@ class WindowsSmoke
         var state = (InputState)main.GetType().GetField("state", fields).GetValue(main);
         state.SyncButtons(0);
         var settings = (OverlayConfig)main.GetType().GetField("config", fields).GetValue(main);
+        PositionKeys(main, settings, state);
         // AC-016, AC-020, AC-022: the right-button menu includes the legacy hold behavior.
         var mouse = (ComboBox[])main.GetType().GetField("mouseMenus", fields).GetValue(main);
         var hide = mouse[1];

@@ -422,6 +422,15 @@ class Checks
             && ConfigLocation.UseDocuments(false, LocationPreference.Auto, () => false, () => true)
             && !ConfigLocation.UseDocuments(false, LocationPreference.Auto, () => false, () => false),
             "auto chooses portable then documents then new portable");
+        // AC-030. Resolve the OS location only; never write to a real Documents folder.
+        string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string exe = Path.Combine(root, "My Overlay.exe");
+        if (string.IsNullOrEmpty(documents))
+            Check(ConfigThrows<DirectoryNotFoundException>(() => new ConfigSaver(exe, true)),
+                "missing documents does not silently switch to portable");
+        else
+            Check(new ConfigSaver(exe, true).FilePath == Path.Combine(documents, "CrosshairOverlay", "My Overlay.conf"),
+                "use OS documents path and preserve executable name");
         var src = new ConfigSaver(Path.Combine(root, "source", "x.exe"), false);
         var dst = new ConfigSaver(Path.Combine(root, "destination", "x.exe"), false);
         src.Save(new OverlayConfig { Game = "Copy.exe", Thickness = 9 });

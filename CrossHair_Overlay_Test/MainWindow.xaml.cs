@@ -1013,7 +1013,11 @@ namespace External_Crosshair_Overlay
             int modifiers = (RawInput.IsDown(0x11) ? ShortcutBindings.Ctrl : 0) |
                 (RawInput.IsDown(0x10) ? ShortcutBindings.Shift : 0) |
                 (RawInput.IsDown(0x12) ? ShortcutBindings.Alt : 0);
-            var action = bindings.Press(key, modifiers);
+            ApplyShortcut(bindings.Press(key, modifiers), start);
+        }
+
+        void ApplyShortcut(InputAction action, long start)
+        {
             bool visible = state.Visible;
             if (action == InputAction.ToggleHide)
             {
