@@ -30,6 +30,17 @@ class Checks
         input.Buttons(4, start);
         long due = start + (hz * 200 + 999) / 1000;
         Check(input.IsPressed(1) && !input.AlternateActive && input.NextEntry.Due == due, "hold waits");
+        // AC-023/046. A keyboard toggle does not release another physical button.
+        var mixed = new InputState(config);
+        mixed.Buttons(4, start);
+        mixed.ToggleAlternate();
+        Check(mixed.AlternateActive && mixed.IsPressed(1) && mixed.NextEntry.Due == due,
+            "keyboard toggle preserves the pending hold");
+        mixed.Advance(due);
+        mixed.ToggleAlternate();
+        Check(mixed.AlternateActive && !mixed.AlternateSelected, "matured hold survives keyboard toggle off");
+        mixed.Buttons(8, due + 1);
+        Check(!mixed.AlternateActive, "release after mixed toggle and hold");
         input.Buttons(4, start + 5);
         input.Advance(due - 1);
         Check(!input.AlternateActive && input.NextEntry.Due == due, "repeat does not extend deadline");

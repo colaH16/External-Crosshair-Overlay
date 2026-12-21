@@ -110,7 +110,8 @@ namespace External_Crosshair_Overlay
         public void ToggleAlternate()
         {
             if (!profile.UseAlternate) return;
-            CancelEntries();
+            // Keyboard toggles share the toggle selection, never a physical hold.
+            if (pendingToggle >= 0) CancelEntry(pendingToggle);
             AlternateSelected = !AlternateSelected;
         }
 
