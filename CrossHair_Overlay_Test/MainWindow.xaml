@@ -283,7 +283,10 @@
               <StackPanel>
                 <Border Style="{StaticResource Card}">
                   <StackPanel>
-                    <TextBlock Text="마우스" FontWeight="SemiBold" Foreground="#5032AD"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="키보드 단축키…" Click="EditShortcuts" Padding="8,2"/>
+                        <TextBlock Text="마우스" FontWeight="SemiBold" Foreground="#5032AD"/>
+                    </DockPanel>
                     <TextBlock x:Name="MouseTip" Margin="0,4,0,8" Foreground="#51566F" TextWrapping="Wrap"/>
                     <StackPanel x:Name="MouseRows"/>
                     <CheckBox x:Name="HideUnfocused" Content="다른 창으로 전환하면 조준선 숨기기"

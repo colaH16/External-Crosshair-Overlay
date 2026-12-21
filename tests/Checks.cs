@@ -326,8 +326,62 @@ class Checks
         Check(s.SavedGames().Length == 0, "legacy load and delete");
     }
 
+    // AC-021
+    static void CheckShortcuts()
+    {
+        InputAction conflict;
+        var b = new ShortcutBindings(null);
+        Check(b.ToArray().Length == Shortcut.Defaults().Length, "null uses defaults");
+        Check(new ShortcutBindings(new Shortcut[0]).ToArray().Length == 0, "empty stays unassigned");
+
+        var dirty = new ShortcutBindings(new[] {
+            null,
+            new Shortcut('Q', InputAction.ToggleHide),
+            new Shortcut('Q', InputAction.Adjust),
+            new Shortcut('Q', InputAction.ToggleHide),
+            new Shortcut('E', InputAction.HoldHide),
+            new Shortcut('R', InputAction.Left, 8)
+        });
+        Check(dirty.ToArray().Length == 1 && dirty.Lookup('Q', 0) == InputAction.ToggleHide,
+            "normalize drops null, duplicate and invalid entries");
+
+        b = new ShortcutBindings(new Shortcut[0]);
+        Check(b.TryAdd('K', 3, InputAction.ToggleAlternate, out conflict), "add combo");
+        Check(b.Lookup('K', 3) == InputAction.ToggleAlternate
+            && b.Lookup('K', 0) == InputAction.None
+            && b.Lookup('K', 1) == InputAction.None
+            && b.Lookup('K', 7) == InputAction.None, "modifiers match exactly");
+        Check(!b.TryAdd('K', 3, InputAction.Adjust, out conflict)
+            && conflict == InputAction.ToggleAlternate, "add conflict");
+        Check(b.TryAdd('K', 3, InputAction.ToggleAlternate, out conflict)
+            && b.ToArray().Length == 1, "same binding is not duplicated");
+
+        Check(b.TryAdd('L', 0, InputAction.Left, out conflict), "add single key");
+        Check(!b.TryReplace('K', 3, 'L', 0, out conflict) && conflict == InputAction.Left
+            && b.Lookup('K', 3) == InputAction.ToggleAlternate, "replace conflict keeps old");
+        Check(b.TryReplace('K', 3, 'M', 4, out conflict)
+            && b.Lookup('K', 3) == InputAction.None
+            && b.Lookup('M', 4) == InputAction.ToggleAlternate, "replace");
+        Check(b.TryReplace('M', 4, 'M', 4, out conflict)
+            && b.Lookup('M', 4) == InputAction.ToggleAlternate, "replace with itself");
+        Check(b.Delete('M', 4) && !b.Delete('M', 4)
+            && b.Lookup('M', 4) == InputAction.None, "delete");
+
+        b = new ShortcutBindings(null);
+        Check(b.Press(0xBB, 0) == InputAction.ToggleHide
+            && b.Press(0xBB, 0) == InputAction.None, "toggle repeat suppressed");
+        b.Release(0xBB);
+        Check(b.Press(0xBB, 0) == InputAction.ToggleHide, "release rearms");
+        Check(b.Press(0x25, 0) == InputAction.Left
+            && b.Press(0x25, 0) == InputAction.Left, "movement repeats");
+        b.ResetKeys();
+        Check(b.Press(0xBD, 1) == InputAction.None
+            && b.Press(0xBD, 0) == InputAction.None, "modifier change does not rearm");
+    }
+
     static void Main()
     {
+        CheckShortcuts();
         CheckProfileTools();
         CheckDelay();
         var latency = new LatencyStats();
@@ -482,6 +536,17 @@ class Checks
         try
         {
             ConfigRecovery(root);
+            // AC-021: an explicitly unassigned keyboard stays empty after a restart.
+            var hotkeys = new ConfigSaver(Path.Combine(root, "hotkeys.exe"), false);
+            hotkeys.Save(new OverlayConfig { Game = "test.exe", Shortcuts = new Shortcut[0] });
+            Check(hotkeys.Load("test.exe").Shortcuts.Length == 0, "all shortcuts removed");
+            var reloadKeys = new[] { new Shortcut(75, InputAction.Adjust, 5) };
+            hotkeys.Save(new OverlayConfig { Game = "test.exe", Shortcuts = reloadKeys });
+            var keyMap = new ShortcutBindings(hotkeys.Load("test.exe").Shortcuts);
+            keyMap.SyncHeld(reloadKeys, k => true);
+            Check(keyMap.Press(75, 5) == InputAction.None, "held shortcut ignored on return");
+            keyMap.Release(75);
+            Check(keyMap.Press(75, 5) == InputAction.Adjust, "shortcut modifier roundtrip");
             // AC-011, AC-014, AC-032: preserve all styles, including disabled alternates.
             var m = new ConfigSaver(Path.Combine(root, "migration.exe"), false);
             string xml = "<ArrayOfOverlayConfig><OverlayConfig Game='Old.exe'><DotOpacity>0</DotOpacity>" +

@@ -107,6 +107,13 @@ namespace External_Crosshair_Overlay
 
         public void Toggle() { Disabled = !Disabled; }
 
+        public void ToggleAlternate()
+        {
+            if (!profile.UseAlternate) return;
+            CancelEntries();
+            AlternateSelected = !AlternateSelected;
+        }
+
         void Trigger(int i, long start, bool wasAlternate)
         {
             var action = profile.MouseAction(i);

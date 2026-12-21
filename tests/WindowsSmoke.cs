@@ -373,6 +373,17 @@ class WindowsSmoke
             if (attached.GetValue(main) != null || weight.Value != 8 || store.Load("Offline.exe", true).Thickness != 12)
                 throw new Exception("Disabling detection changed saved value or still auto-connected");
             Console.WriteLine("PASS default inheritance and independent auto detection");
+            // AC-021. The shortcut editor edits a private draft.
+            var keyDraft = new Shortcut[] { new Shortcut(75, InputAction.ToggleHide, 3) };
+            var labels = (string[])main.GetType().GetField("ActionNames",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+            var keys = new ShortcutEditor("Game.exe", keyDraft, labels);
+            ((ListBox)keys.FindName("BindingsList")).SelectedIndex = 0;
+            if (((TextBox)keys.FindName("Capture")).Text != "Ctrl+Shift+K") throw new Exception("Key label");
+            Click(keys, "DeleteButton");
+            if (keys.Result.Length != 0 || keyDraft[0].Key != 75) throw new Exception("Keyboard draft");
+            keys.Close();
+            Console.WriteLine("PASS keyboard unassign without modifying source");
             main.Close();
             if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");

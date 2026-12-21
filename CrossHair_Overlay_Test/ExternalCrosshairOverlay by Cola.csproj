@@ -141,6 +141,11 @@
     <Compile Include="Config\InputState.cs" />
     <Compile Include="InputEditor.cs" />
     <Compile Include="ProfileTools.cs" />
+    <Compile Include="Config\ShortcutBindings.cs" />
+    <Compile Include="ShortcutEditor.cs" />
+    <Page Include="ShortcutEditor.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
     <Page Include="ImportSettings.xaml">
       <Generator>MSBuild:Compile</Generator>
     </Page>

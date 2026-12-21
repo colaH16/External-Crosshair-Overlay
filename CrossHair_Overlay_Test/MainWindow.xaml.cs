@@ -76,7 +76,8 @@ namespace External_Crosshair_Overlay
         RawInput input;
         Target target;
         InputState state = new InputState();
-        bool loading = true, adjusting, plusDown, minusDown, focused;
+        bool loading = true, adjusting, focused;
+        ShortcutBindings bindings = new ShortcutBindings(null);
 
         string savedSnapshot;
         Func<MessageBoxResult> askBeforeLeaving;
@@ -423,6 +424,7 @@ namespace External_Crosshair_Overlay
         {
             focused = target != null && GetForegroundWindow() == target.Handle;
             state = new InputState(config);
+            bindings = new ShortcutBindings(config.Shortcuts);
             SetTestMode(false);
             ResetInput();
             SaveLabel.Text = (config.Game == "Default" ? "기본 설정" : config.Game) + " 저장";
@@ -529,8 +531,7 @@ namespace External_Crosshair_Overlay
         {
             entryTimer.Stop();
             state.Resume(RawInput.CurrentButtons());
-            plusDown = RawInput.IsDown(0xBB);
-            minusDown = RawInput.IsDown(0xBD);
+            bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
             adjusting = false;
         }
 
@@ -621,6 +622,7 @@ namespace External_Crosshair_Overlay
             }
             if (target == null || config == null) return;
             ForegroundChanged(GetForegroundWindow());
+            bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
             state.SyncButtons(RawInput.CurrentButtons(), focused);
             ScheduleEntry();
             ApplyOutput();
@@ -920,27 +922,33 @@ namespace External_Crosshair_Overlay
 
         void OnKey(int key, bool down, long start)
         {
-            const int plus = 0xBB, minus = 0xBD;
-            if (!down)
-            {
-                if (key == plus) plusDown = false;
-                if (key == minus) minusDown = false;
-                return;
-            }
+            if (!down) { bindings.Release(key); return; }
             if (target == null) return;
             ForegroundChanged(GetForegroundWindow());
-            if (!focused || (!adjusting && key != plus && key != minus)) return;
+            if (!focused) return;
+            int modifiers = (RawInput.IsDown(0x11) ? ShortcutBindings.Ctrl : 0) |
+                (RawInput.IsDown(0x10) ? ShortcutBindings.Shift : 0) |
+                (RawInput.IsDown(0x12) ? ShortcutBindings.Alt : 0);
+            var action = bindings.Press(key, modifiers);
             bool visible = state.Visible;
-            if (key == plus && !plusDown)
+            if (action == InputAction.ToggleHide)
             {
-                plusDown = true;
                 state.Toggle();
                 UpdateVisibility();
                 if (visible != state.Visible) RecordChange(start);
             }
-            else if (key == minus && !minusDown)
+            else if (action == InputAction.ToggleAlternate && config.UseAlternate)
             {
-                minusDown = true;
+                bool previous = state.AlternateActive;
+                state.ToggleAlternate();
+                ScheduleEntry();
+                if (previous == state.AlternateActive) return;
+                ApplyOutput();
+                Track();
+                if (visible) RecordChange(start);
+            }
+            else if (action == InputAction.Adjust)
+            {
                 adjusting = !adjusting;
                 UpdateVisibility();
                 if (visible) RecordChange(start);
@@ -948,16 +956,16 @@ namespace External_Crosshair_Overlay
             else if (adjusting)
             {
                 int x = config.OffsetX, y = config.OffsetY;
-                switch (key)
+                switch (action)
                 {
-                    case 0x25: config.OffsetX--; break;
-                    case 0x26: config.OffsetY--; break;
-                    case 0x27: config.OffsetX++; break;
-                    case 0x28: config.OffsetY++; break;
-                    case 'A': config.OffsetX -= 10; break;
-                    case 'W': config.OffsetY -= 10; break;
-                    case 'D': config.OffsetX += 10; break;
-                    case 'S': config.OffsetY += 10; break;
+                    case InputAction.Left: config.OffsetX--; break;
+                    case InputAction.Up: config.OffsetY--; break;
+                    case InputAction.Right: config.OffsetX++; break;
+                    case InputAction.Down: config.OffsetY++; break;
+                    case InputAction.FastLeft: config.OffsetX -= 10; break;
+                    case InputAction.FastUp: config.OffsetY -= 10; break;
+                    case InputAction.FastRight: config.OffsetX += 10; break;
+                    case InputAction.FastDown: config.OffsetY += 10; break;
                     default: return;
                 }
                 config.OffsetX = OverlayConfig.LimitOffset(config.OffsetX);
@@ -977,7 +985,7 @@ namespace External_Crosshair_Overlay
         void UpdateOffsets()
         {
             Offsets.Text = $"중앙 위치   X {config.OffsetX} px    Y {config.OffsetY} px";
-            overlay.Help.Text = Offsets.Text + "    ·    방향키 1 px / WASD 10 px / - 종료";
+            overlay.Help.Text = Offsets.Text + "    ·    위치 조정 모드";
             overlay.Sight.InvalidateVisual();
         }
     }

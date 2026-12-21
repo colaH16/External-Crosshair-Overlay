@@ -102,6 +102,12 @@ namespace External_Crosshair_Overlay
                 state.ResetAlternate();
                 testing?.ResetAlternate();
             }
+            if ((sections & SettingSections.Keyboard) != 0)
+            {
+                bindings = new ShortcutBindings(config.Shortcuts);
+                bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
+                adjusting = false;
+            }
             loading = true;
             try
             {
