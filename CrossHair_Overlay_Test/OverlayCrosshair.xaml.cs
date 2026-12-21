@@ -27,7 +27,7 @@ namespace External_Crosshair_Overlay
             int x, int y, int width, int height, uint flags);
 
         IntPtr handle;
-        Bounds previous;
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Bounds rect);
         public OverlayCrosshair() { InitializeComponent(); }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -60,11 +60,14 @@ namespace External_Crosshair_Overlay
 
             // The center belongs to the game, even when the lines extend beyond a window.
             Sight.Center(origin.X + client.Right / 2 - area.Left, origin.Y + client.Bottom / 2 - area.Top);
-            if (IsVisible && area.Left == previous.Left && area.Top == previous.Top &&
-                area.Right == previous.Right && area.Bottom == previous.Bottom) return;
+            // WPF can move or resize the HWND after a per-monitor DPI transition.
+            Bounds actual;
+            if (IsVisible && GetWindowRect(handle, out actual) &&
+                area.Left == actual.Left && area.Top == actual.Top &&
+                area.Right == actual.Right && area.Bottom == actual.Bottom) return;
             if (!IsVisible) Show();
-            if (SetWindowPos(handle, new IntPtr(-1), area.Left, area.Top, area.Right - area.Left,
-                area.Bottom - area.Top, 0x0010)) previous = area; // SWP_NOACTIVATE
+            SetWindowPos(handle, new IntPtr(-1), area.Left, area.Top, area.Right - area.Left,
+                area.Bottom - area.Top, 0x0010); // SWP_NOACTIVATE
         }
     }
 }

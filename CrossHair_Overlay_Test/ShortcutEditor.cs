@@ -112,6 +112,18 @@ namespace External_Crosshair_Overlay
 
     public partial class ECO_MainGUI
     {
+        void ApplyShortcuts(Shortcut[] result)
+        {
+            // The editor returns the map in chord order. Preserve legacy/default
+            // ordering when nothing actually changed, including a canceled edit.
+            var before = new ShortcutBindings(config.Shortcuts).ToArray();
+            if (before.Length == result.Length && before.Zip(result, (a, b) =>
+                a.Key == b.Key && a.Modifiers == b.Modifiers && a.Action == b.Action).All(x => x)) return;
+            config.Shortcuts = result;
+            RefreshEditor(Config.SettingSections.Keyboard);
+            Status.Text = "단축키를 적용했습니다. 저장하면 다음 실행에도 사용합니다.";
+        }
+
         void EditShortcuts(object sender, RoutedEventArgs e)
         {
             if (!ReadyToEdit()) return;
@@ -120,9 +132,7 @@ namespace External_Crosshair_Overlay
             {
                 var editor = new ShortcutEditor(ProfileName, config.Shortcuts, ActionNames) { Owner = this };
                 if (editor.ShowDialog() != true) return;
-                config.Shortcuts = editor.Result;
-                RefreshEditor(Config.SettingSections.Keyboard);
-                Status.Text = "단축키를 적용했습니다. 저장하면 다음 실행에도 사용합니다.";
+                ApplyShortcuts(editor.Result);
             }
             finally { profileDialog = false; }
         }

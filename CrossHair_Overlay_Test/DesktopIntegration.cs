@@ -162,7 +162,6 @@ namespace External_Crosshair_Overlay
             hideToTray = Hide;
             tray.DoubleClick += (s, e) => ShowFromTray();
             StateChanged += TrayStateChanged;
-            Application.Current.SessionEnding += TraySessionEnding;
 
             if (startup.StartInTray) Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -212,7 +211,7 @@ namespace External_Crosshair_Overlay
         // WPF shutdown ignores Closing cancellation, so ask here.
         void TraySessionEnding(object sender, SessionEndingCancelEventArgs e)
         {
-            if (e.Cancel) return;
+            if (e.Cancel || config == null) return;
             if (HasChanges || PendingLength) ShowFromTray();
             if (CanLeaveProfile()) leaveApproved = true;
             else e.Cancel = true;
@@ -223,7 +222,6 @@ namespace External_Crosshair_Overlay
             if (tray == null) return;
             hideToTray = null;
             StateChanged -= TrayStateChanged;
-            Application.Current.SessionEnding -= TraySessionEnding;
             tray.Visible = false;
             tray.ContextMenuStrip?.Dispose();
             tray.Dispose();

@@ -91,14 +91,14 @@ namespace External_Crosshair_Overlay
             (GetAsyncKeyState(6) < 0 ? 256 : 512);
 
         // Armed only during idle hiding. Movement/wheels never trigger button actions.
-        internal Action WakeOnMouseActivity { get; set; }
+        internal Action<long> WakeOnMouseActivity { get; set; }
 
         void DispatchMouse(int flags, int x, int y, bool absolute, long start)
         {
             if ((flags & 0x03FF) != 0) mouse(flags, start);
             else if (WakeOnMouseActivity != null &&
                 (x != 0 || y != 0 || absolute || (flags & 0x0C00) != 0))
-                WakeOnMouseActivity();
+                WakeOnMouseActivity(start);
         }
 
         IntPtr Receive(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

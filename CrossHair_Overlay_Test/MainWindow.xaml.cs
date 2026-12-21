@@ -168,6 +168,8 @@ namespace External_Crosshair_Overlay
             };
             tracker.Start();
             ObserveWindow(activationWindow());
+            // Session ending can still occur if the tray cannot be initialized.
+            if (OwnProcess) Application.Current.SessionEnding += TraySessionEnding;
             try { InitializeTray(); }
             catch (Exception ex)
             {
@@ -185,6 +187,7 @@ namespace External_Crosshair_Overlay
                 exitRequested = false;
                 return;
             }
+            if (OwnProcess) Application.Current.SessionEnding -= TraySessionEnding;
             DisposeTray();
             tracker.Stop();
             entryTimer.Stop();
@@ -967,7 +970,13 @@ namespace External_Crosshair_Overlay
 
         void Buttons(int flags, long start)
         {
-            if (idleHidden) WakeFromIdle();
+            // While idle the mask suppresses intermediate visibility and samples.
+            ProcessButtons(flags, start);
+            if (idleHidden) WakeFromIdle(start);
+        }
+
+        void ProcessButtons(int flags, long start)
+        {
             if (config == null) return;
             if (target == null)
             {
@@ -1010,7 +1019,13 @@ namespace External_Crosshair_Overlay
 
         void OnKey(int key, bool down, long start)
         {
-            if (idleHidden) WakeFromIdle();
+            // While idle the mask suppresses intermediate visibility and samples.
+            ProcessKey(key, down, start);
+            if (idleHidden) WakeFromIdle(start);
+        }
+
+        void ProcessKey(int key, bool down, long start)
+        {
             if (!down) { bindings.Release(key); return; }
             if (target == null) return;
             ForegroundChanged(GetForegroundWindow());

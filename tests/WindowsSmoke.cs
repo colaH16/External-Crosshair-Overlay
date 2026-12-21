@@ -11,6 +11,9 @@ using External_Crosshair_Overlay.Config;
 
 class WindowsSmoke
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+
     static void Idle()
     {
         Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
@@ -228,6 +231,15 @@ class WindowsSmoke
             sight.Apply(new OverlayConfig(), null);
             overlay.Track(a, Reach.Game);
             if (!overlay.IsVisible) throw new Exception("Tracking first sibling");
+            // AC-006/007. Simulate a window manager move behind the tracker's back.
+            var origin = overlay.PointToScreen(new Point());
+            if (!SetWindowPos(new WindowInteropHelper(overlay).Handle, IntPtr.Zero,
+                (int)origin.X + 31, (int)origin.Y + 29, 0, 0, 0x15) ||
+                overlay.PointToScreen(new Point()) == origin)
+                throw new Exception("Could not displace overlay");
+            overlay.Track(a, Reach.Game);
+            if (overlay.PointToScreen(new Point()) != origin) throw new Exception("Stale overlay bounds");
+            Console.WriteLine("PASS repair displaced overlay without moving game");
             overlay.Track(b, Reach.Game);
             if (overlay.IsVisible) throw new Exception("Minimized target did not hide");
             second.WindowState = WindowState.Normal;
@@ -523,6 +535,12 @@ class WindowsSmoke
             mask.SetValue(main, false);
             main.GetType().GetMethod("UpdateVisibility", fields).Invoke(main, null);
             if (!(bool)gate.GetValue(main, null)) throw new Exception("Visible sample rejected");
+            var batch = (LatencyStats)main.GetType().GetProperty("CurrentBatch", fields).GetValue(main, null);
+            int samples = batch.Count;
+            setIdle.Invoke(main, new object[] { true });
+            dispatch.Invoke(raw, new object[] { 0x400, 0, 0, false, System.Diagnostics.Stopwatch.GetTimestamp() });
+            dispatch.Invoke(raw, new object[] { 0, 1, 0, false, System.Diagnostics.Stopwatch.GetTimestamp() });
+            if (batch.Count != samples + 1) throw new Exception("Expected only the visible idle wake sample");
             focus.SetValue(main, priorFocus);
             Console.WriteLine("PASS movement, wheel idle wake and tray statistics gate");
             // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
@@ -565,6 +583,12 @@ class WindowsSmoke
             if (attached.GetValue(main) != null || weight.Value != 8 || store.Load("Offline.exe", true).Thickness != 12)
                 throw new Exception("Disabling detection changed saved value or still auto-connected");
             Console.WriteLine("PASS default inheritance and independent auto detection");
+            // AC-021/036. A clean default map may be in a different XML order.
+            var applyKeys = main.GetType().GetMethod("ApplyShortcuts", fields);
+            applyKeys.Invoke(main, new object[] { new ShortcutBindings(null).ToArray() });
+            if ((bool)main.GetType().GetProperty("HasChanges", fields).GetValue(main, null))
+                throw new Exception("Shortcut sorting alone dirtied the profile");
+            Console.WriteLine("PASS unchanged shortcut map keeps editor clean");
             // AC-021. The shortcut editor edits a private draft.
             var keyDraft = new Shortcut[] { new Shortcut(75, InputAction.ToggleHide, 3) };
             var labels = (string[])main.GetType().GetField("ActionNames",
