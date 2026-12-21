@@ -25,7 +25,10 @@ namespace External_Crosshair_Overlay
         [StructLayout(LayoutKind.Explicit, Size = 24)]
         struct Payload
         {
+            [FieldOffset(0)] public ushort MouseFlags;
             [FieldOffset(4)] public ushort Buttons;
+            [FieldOffset(12)] public int MouseX;
+            [FieldOffset(16)] public int MouseY;
             [FieldOffset(2)] public ushort KeyFlags;
             [FieldOffset(6)] public ushort Key;
         }
@@ -87,6 +90,17 @@ namespace External_Crosshair_Overlay
             (GetAsyncKeyState(5) < 0 ? 64 : 128) |
             (GetAsyncKeyState(6) < 0 ? 256 : 512);
 
+        // Armed only during idle hiding. Movement/wheels never trigger button actions.
+        internal Action WakeOnMouseActivity { get; set; }
+
+        void DispatchMouse(int flags, int x, int y, bool absolute, long start)
+        {
+            if ((flags & 0x03FF) != 0) mouse(flags, start);
+            else if (WakeOnMouseActivity != null &&
+                (x != 0 || y != 0 || absolute || (flags & 0x0C00) != 0))
+                WakeOnMouseActivity();
+        }
+
         IntPtr Receive(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == 0x00FE || (msg == 0x0218 && (wParam.ToInt64() == 18 || wParam.ToInt64() == 7)))
@@ -99,8 +113,8 @@ namespace External_Crosshair_Overlay
             // not the in/out capacity supplied to GetRawInputData.
             uint bytes = GetRawInputData(lParam, 0x10000003, out p, ref size, HeaderSize);
             if (bytes < HeaderSize || bytes > PacketSize) return IntPtr.Zero;
-            if (p.Header.Type == 0 && bytes >= HeaderSize + 24 && (p.Data.Buttons & 0x03FF) != 0)
-                mouse(p.Data.Buttons, start);
+            if (p.Header.Type == 0 && bytes >= HeaderSize + 24)
+                DispatchMouse(p.Data.Buttons, p.Data.MouseX, p.Data.MouseY, (p.Data.MouseFlags & 1) != 0, start);
             if (p.Header.Type == 1 && bytes >= HeaderSize + 16)
                 key(p.Data.Key, (p.Data.KeyFlags & 1) == 0, start);
             return IntPtr.Zero; // Leave WM_INPUT cleanup to DefWindowProc.

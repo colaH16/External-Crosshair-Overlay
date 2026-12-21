@@ -467,12 +467,12 @@ namespace External_Crosshair_Overlay
 
         void SetConnection()
         {
-            idleHidden = false;
             focused = target != null && GetForegroundWindow() == target.Handle;
             state = new InputState(config);
             bindings = new ShortcutBindings(config.Shortcuts);
             SetTestMode(false);
             ResetInput();
+            SetIdleHidden(false);
             SaveLabel.Text = (config.Game == "Default" ? "기본 설정" : config.Game) + " 저장";
             Profile.Text = config.Game == "Default" ? "기본 설정" :
                 config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
@@ -498,6 +498,9 @@ namespace External_Crosshair_Overlay
                 (value.UseAlternate && pictures[1] == null && !string.IsNullOrWhiteSpace(value.Alternate?.Image))))
                 status = value.Game + " 연결됨  ·  이미지 읽기 실패, 기본 도형을 사용합니다.";
             LoadStyle(value);
+            // A discarded invalid edit may survive if both profiles have the same
+            // slider value. Same-game attach/detach never reloads the profile.
+            ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
             loading = false;
             Apply();
             savedSnapshot = ConfigSaver.Snapshot(config);
@@ -795,8 +798,6 @@ namespace External_Crosshair_Overlay
                 if (PendingLength || HasChanges)
                 {
                     var restored = ConfigSaver.RestoreSnapshot(savedSnapshot);
-                    // Replace pending/invalid text even if the slider value did not change.
-                    ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
                     LoadProfile(restored, true);
                     SelectCurrent();
                 }
@@ -959,7 +960,7 @@ namespace External_Crosshair_Overlay
                 ApplyOutput();
                 Track();
                 long end = Stopwatch.GetTimestamp();
-                if (current.Visible && focused && target != null && overlay.IsVisible)
+                if (current.Visible && CanRecordChange)
                     CurrentBatch.RecordDelayed(entry, wake, end);
             }
             ScheduleEntry();
@@ -990,10 +991,15 @@ namespace External_Crosshair_Overlay
             if (before != state.Visible || (before && alternate != state.AlternateActive)) RecordChange(start);
         }
 
+        // Tray/idle masking hides the reticle but leaves its host window visible.
+        // A normal hide toggle still counts as a visible change.
+        bool CanRecordChange => !overlayHiddenByTray && !idleHidden &&
+            focused && target != null && overlay.IsVisible;
+
         void RecordChange(long start)
         {
             long elapsed = Stopwatch.GetTimestamp() - start;
-            if (focused && target != null && overlay.IsVisible) CurrentBatch.Record(elapsed);
+            if (CanRecordChange) CurrentBatch.Record(elapsed);
         }
 
         void UpdateVisibility()

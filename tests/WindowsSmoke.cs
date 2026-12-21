@@ -485,6 +485,32 @@ class WindowsSmoke
             if (detect.IsChecked != true || attached.GetValue(main) != live || list.SelectedIndex != 1 ||
                 store.SavedGames().Length != 1 || store.Games().Length != 2)
                 throw new Exception("Deleting the override dropped the connection or registration");
+            // AC-005/026. Exercise mouse decoding directly without OS input injection.
+            var raw = main.GetType().GetField("input", fields).GetValue(main);
+            var dispatch = raw.GetType().GetMethod("DispatchMouse", fields);
+            var idle = main.GetType().GetField("idleHidden", fields);
+            var mask = main.GetType().GetField("overlayHiddenByTray", fields);
+            var setIdle = main.GetType().GetMethod("SetIdleHidden", fields);
+            var host = (OverlayCrosshair)main.GetType().GetField("overlay", fields).GetValue(main);
+            var reticle = (Reticle)host.FindName("Sight");
+            mask.SetValue(main, true);
+            foreach (int flags in new[] { 0, 0x400, 0x800 })
+            {
+                setIdle.Invoke(main, new object[] { true });
+                dispatch.Invoke(raw, new object[] { flags, flags == 0 ? 1 : 0, 0, false, 0L });
+                if ((bool)idle.GetValue(main) || reticle.Visibility != Visibility.Hidden)
+                    throw new Exception("Motion/wheel should remove only the idle mask");
+            }
+            var focus = main.GetType().GetField("focused", fields);
+            var priorFocus = focus.GetValue(main);
+            focus.SetValue(main, true);
+            var gate = main.GetType().GetProperty("CanRecordChange", fields);
+            if ((bool)gate.GetValue(main, null)) throw new Exception("Tray hidden sample accepted");
+            mask.SetValue(main, false);
+            main.GetType().GetMethod("UpdateVisibility", fields).Invoke(main, null);
+            if (!(bool)gate.GetValue(main, null)) throw new Exception("Visible sample rejected");
+            focus.SetValue(main, priorFocus);
+            Console.WriteLine("PASS movement, wheel idle wake and tray statistics gate");
             // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
             var hide = main.GetType().GetField("hideToTray", fields);
             hide.SetValue(main, new Action(main.Hide));
@@ -536,8 +562,21 @@ class WindowsSmoke
             if (keys.Result.Length != 0 || keyDraft[0].Key != 75) throw new Exception("Keyboard draft");
             keys.Close();
             Console.WriteLine("PASS keyboard unassign without modifying source");
+            // AC-036. Invalid target text cannot leak to the next profile, even
+            // when setting the slider to its saved value raises no change event.
+            answer = MessageBoxResult.No;
+            ((ComboBox)main.FindName("Mode")).SelectedIndex = 0;
+            var previousLength = arm.Value;
+            length.SetCurrentValue(TextBox.TextProperty, "bad");
+            binding.UpdateSource();
+            if (!Validation.GetHasError(length)) throw new Exception("Expected invalid length");
+            list.SelectedIndex = 1;
+            if (list.SelectedIndex != 1 || arm.Value != previousLength || binding.IsDirty ||
+                Validation.GetHasError(length) || length.Text == "bad" || prompts != 6)
+                throw new Exception("Discarded invalid text leaked across profiles");
+            Console.WriteLine("PASS discard invalid text across equal lengths");
             main.Close();
-            if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
+            if (main.IsVisible || prompts != 6) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
         }
         finally { Directory.Delete(root, true); }

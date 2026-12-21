@@ -14,16 +14,18 @@ namespace External_Crosshair_Overlay
         {
             bool hide = target != null && startup.IdleSeconds > 0 &&
                 IdleTime.HideAfter(startup.IdleSeconds, IdleTime.Milliseconds());
+            SetIdleHidden(hide);
+        }
+
+        void SetIdleHidden(bool hide)
+        {
             if (hide == idleHidden) return;
             idleHidden = hide;
+            input.WakeOnMouseActivity = hide ? (Action)WakeFromIdle : null;
             UpdateVisibility();
         }
 
-        void WakeFromIdle()
-        {
-            idleHidden = false;
-            UpdateVisibility();
-        }
+        void WakeFromIdle() => SetIdleHidden(false);
 
         void SaveIdle(object sender, RoutedEventArgs e)
         {
