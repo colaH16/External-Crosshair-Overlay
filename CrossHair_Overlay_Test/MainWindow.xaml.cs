@@ -523,12 +523,13 @@ namespace External_Crosshair_Overlay
         {
             if (loading) return;
             loading = true;
-            if (!ColorsValid)
+            if (!ColorsValid || PendingLength)
             {
+                // Do not carry an unfinished length into the other preset.
                 EditorChoice.SelectedIndex = editingAlternate ? 1 : 0;
                 EnableAlternate.IsChecked = config.UseAlternate;
                 loading = false;
-                Status.Text = "색상을 먼저 확인하세요.";
+                Status.Text = "색상과 선 길이를 확인하고 Tab을 눌러 입력을 마쳐 주세요.";
                 return;
             }
             if (sender == EnableAlternate)

@@ -422,6 +422,10 @@ class WindowsSmoke
             length.SetCurrentValue(TextBox.TextProperty, "bad");
             binding.UpdateSource();
             auto.Invoke(main, new object[] { live, active });
+            // AC-022/036. Preserve invalid text in its own preset even if lengths match.
+            editor.SelectedIndex = 0;
+            if (editor.SelectedIndex != 1 || weight.Value != 17)
+                throw new Exception("Invalid length crossed preset boundary");
             if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 5 ||
                 attached.GetValue(main) != null || list.SelectedIndex != 2)
                 throw new Exception("Invalid length must block switching games");
@@ -541,8 +545,20 @@ class WindowsSmoke
             dispatch.Invoke(raw, new object[] { 0x400, 0, 0, false, System.Diagnostics.Stopwatch.GetTimestamp() });
             dispatch.Invoke(raw, new object[] { 0, 1, 0, false, System.Diagnostics.Stopwatch.GetTimestamp() });
             if (batch.Count != samples + 1) throw new Exception("Expected only the visible idle wake sample");
+            var keyHandler = main.GetType().GetMethod("OnKey", fields);
+            var activeInput = (InputState)main.GetType().GetField("state", fields).GetValue(main);
+            activeInput.Toggle();
+            setIdle.Invoke(main, new object[] { true });
+            keyHandler.Invoke(main, new object[] { 75, false, System.Diagnostics.Stopwatch.GetTimestamp() });
+            if ((bool)idle.GetValue(main) || reticle.Visibility != Visibility.Hidden || batch.Count != samples + 1)
+                throw new Exception("Key wake cleared manual hide or counted a masked change");
+            activeInput.Toggle();
+            setIdle.Invoke(main, new object[] { true });
+            keyHandler.Invoke(main, new object[] { 75, false, System.Diagnostics.Stopwatch.GetTimestamp() });
+            if (batch.Count != samples + 2 || reticle.Visibility != Visibility.Visible)
+                throw new Exception("Key wake did not record a single visible change");
             focus.SetValue(main, priorFocus);
-            Console.WriteLine("PASS movement, wheel idle wake and tray statistics gate");
+            Console.WriteLine("PASS movement, wheel, keyboard idle wake and tray statistics gate");
             // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
             var hide = main.GetType().GetField("hideToTray", fields);
             hide.SetValue(main, new Action(main.Hide));
