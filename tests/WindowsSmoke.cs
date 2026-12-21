@@ -540,6 +540,67 @@ class WindowsSmoke
             }
             Console.WriteLine("PASS follow existing game while automatic discovery is paused");
 
+            // AC-039. Retain the live game on a sharing violation. Force only
+            // the retry deadline, not the outcome of the file read or the focus check.
+            var retry = main.GetType().GetField("retryTarget", fields);
+            var due = main.GetType().GetField("retryDue", fields);
+            var observe = main.GetType().GetMethod("ObserveWindow", fields);
+            Action tick = () =>
+            {
+                due.SetValue(main, 0L);
+                observe.Invoke(main, new object[] { chosen });
+                Idle();
+            };
+            try
+            {
+                probe.SetValue(main, active);
+                weight.Value = 14;
+                using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    activate(foreign);
+                    cached.SetValue(main, chosen);
+                    due.SetValue(main, long.MaxValue);
+                    observe.Invoke(main, new object[] { chosen });
+                    if (retry.GetValue(main) != foreign || attached.GetValue(main) != live ||
+                        (bool)main.GetType().GetField("activationQueued", fields).GetValue(main))
+                        throw new Exception("Missing lock backoff or changed connection");
+                }
+                tick();
+                if (attached.GetValue(main) != foreign || output().Thickness != 6 ||
+                    edit().Thickness != 14 || retry.GetValue(main) != null || prompts != 5)
+                    throw new Exception("Unlock did not retry with the original draft");
+                activate(live);
+                using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    activate(foreign);
+                    if (retry.GetValue(main) != foreign) throw new Exception("Missing second retry");
+                }
+                store.SetDetection("Other.exe", false);
+                tick();
+                if (retry.GetValue(main) != null || attached.GetValue(main) != live)
+                    throw new Exception("Retry ignored removed registration");
+                store.SetDetection("Other.exe", true);
+                using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    activate(foreign);
+                    for (int n = 0; n < 4; ++n) tick();
+                    if (retry.GetValue(main) != null || attached.GetValue(main) != live)
+                        throw new Exception("Persistent lock was not bounded");
+                    activate(foreign);
+                }
+                chosen = new WindowInteropHelper(main).Handle;
+                tick();
+                if (attached.GetValue(main) != live || retry.GetValue(main) != null || weight.Value != 14)
+                    throw new Exception("Stale retry survived foreground change");
+                Click(main, "RevertProfile");
+            }
+            finally
+            {
+                probe.SetValue(main, originalProbe);
+                cached.SetValue(main, IntPtr.Zero);
+            }
+            Console.WriteLine("PASS bounded busy file retry, stale focus and registration revalidation");
+
             second.Show();
             var sibling = WindowRow(rowType, "Offline.exe", second);
             weight.Value = 15;
@@ -741,6 +802,48 @@ class WindowsSmoke
             if (dirty() || list.SelectedIndex != 0 || edit().Game != "Default" || output().Game != "Default" ||
                 attached.GetValue(main) != live || store.SavedGames().Length != 1)
                 throw new Exception("Reverting the draft saved an override or lost the default connection");
+
+            // AC-036/042. Both discard paths must use the original Default snapshot
+            // even when the private test store cannot be read during the dispatcher callback.
+            var originalBytes = File.ReadAllBytes(store.FilePath);
+            var originalHide = hide.GetValue(main);
+            var originalHandle = new WindowInteropHelper(main).Handle;
+            try
+            {
+                hide.SetValue(main, new Action(main.Hide));
+                foreach (bool viaTray in new[] { false, true })
+                {
+                    games.SelectedItem = "Offline.exe";
+                    Click(main, "CreateProfile");
+                    weight.Value = 14;
+                    if (!dirty() || edit().Game != "Offline.exe" || output().Thickness != 14)
+                        throw new Exception("Missing active draft before locking the test store");
+                    using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    {
+                        if (viaTray) main.Close();
+                        else Click(main, "RevertProfile");
+                        Idle();
+                        bool expectedVisible = !viaTray;
+                        if (main.IsVisible != expectedVisible || new WindowInteropHelper(main).Handle != originalHandle ||
+                            attached.GetValue(main) != live || dirty() || prompts != 5 || list.SelectedIndex != 0 ||
+                            edit().Game != "Default" || output().Game != "Default" ||
+                            weight.Value != 8 || output().Thickness != 8)
+                            throw new Exception("Locked draft discard failed via " + (viaTray ? "tray close" : "Revert"));
+                    }
+                    if (viaTray)
+                    {
+                        main.Show();
+                        Idle();
+                    }
+                    if (!main.IsVisible || attached.GetValue(main) != live || dirty() || edit().Game != "Default" ||
+                        output().Thickness != 8 || store.SavedGames().Length != 1 ||
+                        !System.Linq.Enumerable.SequenceEqual(originalBytes, File.ReadAllBytes(store.FilePath)))
+                        throw new Exception("Locked draft discard changed the store or lost the session");
+                }
+            }
+            finally { hide.SetValue(main, originalHide); }
+            Console.WriteLine("PASS locked draft revert and tray close restore Default without saving or disconnecting");
+
             games.SelectedItem = "Offline.exe";
             Click(main, "CreateProfile");
             weight.Value = 12;

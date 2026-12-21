@@ -74,6 +74,11 @@ namespace External_Crosshair_Overlay
         readonly HashSet<string> detectionTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IntPtr observedWindow;
         bool activationQueued;
+        // Retry only sharing/lock violations, on the existing tracking tick.
+        static readonly int[] RetryDelaysMs = { 100, 200, 400, 800 };
+        Target retryTarget;
+        int retryCount;
+        long retryDue;
         Func<IntPtr> activationWindow = GetForegroundWindow;
         SightStyle Editing => config.Style(editingAlternate);
         BitmapSource picture
@@ -464,6 +469,7 @@ namespace External_Crosshair_Overlay
             if (item == null) return;
             if (!item.IsWindow) { EditProfile(item.Game); return; }
             bool automatic = activeWindow != null;
+            if (!automatic) retryTarget = null;
             if (!item.Alive)
             {
                 Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
@@ -475,10 +481,22 @@ namespace External_Crosshair_Overlay
             try
             {
                 source = store.LoadApplied(item.Game, automatic);
+                retryTarget = null;
                 if (source == null) return;
             }
             catch (Exception ex)
             {
+                var io = ex.GetBaseException() as IOException;
+                bool locked = io != null && (io.HResult == unchecked((int)0x80070020) ||
+                    io.HResult == unchecked((int)0x80070021));
+                if (automatic && locked && retryCount < RetryDelaysMs.Length)
+                {
+                    retryTarget = item;
+                    retryDue = Stopwatch.GetTimestamp() + RetryDelaysMs[retryCount++] * Stopwatch.Frequency / 1000;
+                    Status.Text = "설정 파일이 사용 중입니다. 자동 연결을 다시 시도합니다.";
+                    return;
+                }
+                retryTarget = null;
                 Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
                 SelectCurrent();
                 return;
@@ -680,7 +698,9 @@ namespace External_Crosshair_Overlay
         // window on the dispatcher, outside both WM_INPUT and the native callback.
         void ObserveWindow(IntPtr hwnd)
         {
-            if (profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
+            if (pauseDetection || hwnd != retryTarget?.Handle) retryTarget = null;
+            if (profileDialog || !tracker.IsEnabled) return;
+            if (hwnd == observedWindow && (retryTarget == null || Stopwatch.GetTimestamp() < retryDue)) return;
             // Only cache a completed lookup. Hidden startup windows and transient
             // failures must be eligible on the next tracking tick, even at the same HWND.
             observedWindow = IntPtr.Zero;
@@ -691,7 +711,16 @@ namespace External_Crosshair_Overlay
                 activationQueued = false;
                 if (profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
                 IntPtr current = activationWindow();
+                if (current != retryTarget?.Handle) retryTarget = null;
                 if (current == IntPtr.Zero || !IsWindowVisible(current)) return;
+                if (retryTarget != null)
+                {
+                    if (Stopwatch.GetTimestamp() < retryDue) return;
+                    observedWindow = current;
+                    // AutoConnect rechecks focus, HWND/PID and registration before attaching.
+                    AutoConnect(retryTarget, activationWindow);
+                    return;
+                }
                 int pid, self;
                 GetWindowThreadProcessId(new WindowInteropHelper(this).Handle, out self);
                 if (GetWindowThreadProcessId(current, out pid) == 0) return;
@@ -732,6 +761,8 @@ namespace External_Crosshair_Overlay
 
         void AutoConnect(Target candidate, Func<IntPtr> activeWindow)
         {
+            if (!candidate.Matches(retryTarget)) retryCount = 0;
+            retryTarget = null;
             if (pauseDetection || !detectionTargets.Contains(candidate.Game) || (candidate.Matches(target) && EditingOutput) ||
                 candidate.Handle != activeWindow() || !candidate.Alive) return;
             Open(candidate, activeWindow);
@@ -893,7 +924,10 @@ namespace External_Crosshair_Overlay
             {
                 if (PendingLength || HasChanges)
                 {
-                    var restored = creating ? store.Load("Default") : ConfigSaver.RestoreSnapshot(savedSnapshot);
+                    // A new override started as a copy of Default. Discard it even
+                    // if the settings file has become unreadable since creation.
+                    var restored = ConfigSaver.RestoreSnapshot(savedSnapshot);
+                    if (creating) restored.Game = "Default";
                     LoadProfile(restored, true);
                     SelectCurrent();
                 }
