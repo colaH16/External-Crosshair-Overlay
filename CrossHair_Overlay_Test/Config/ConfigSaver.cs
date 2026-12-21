@@ -124,12 +124,28 @@ namespace External_Crosshair_Overlay.Config
                 return (OverlayConfig)SnapshotSerializer.Deserialize(reader);
         }
 
-        public OverlayConfig Load(string game, bool requireSaved = false)
+        public OverlayConfig Load(string game, bool requireSaved = false) =>
+            Resolve(Read(), game, requireSaved, false);
+
+        // AC-035/039. A chooser may outlive the file snapshot it was built from.
+        // Check the matching kind of registration in the same read as the data.
+        public OverlayConfig LoadImportSource(string game) =>
+            Resolve(Read(), game, IsGame(game), true);
+
+        public OverlayConfig LoadDetected(string game)
         {
             var doc = Read();
+            return IsGame(game) && Detected(doc, game) ? Resolve(doc, game, false, false) : null;
+        }
+
+        static bool Detected(ProfileDocument doc, string game) =>
+            doc.Detection.LastOrDefault(x => Same(x?.Game, game))?.Enabled == true;
+
+        static OverlayConfig Resolve(ProfileDocument doc, string game, bool requireSaved, bool profileOnly)
+        {
             var profiles = doc.Profiles;
             var config = profiles.Find(x => Same(x?.Game, game));
-            if (config == null && requireSaved && !doc.Detection.Any(x => Same(x?.Game, game) && x.Enabled))
+            if (config == null && requireSaved && (profileOnly || !Detected(doc, game)))
                 throw new InvalidDataException("저장된 게임을 찾을 수 없습니다. 목록을 새로 고쳐 주세요.");
             if (config == null)
                 config = profiles.Find(x => Same(x?.Game, "Default")) ?? new OverlayConfig();

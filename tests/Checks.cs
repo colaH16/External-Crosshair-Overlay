@@ -249,6 +249,9 @@ class Checks
             // AC-031, AC-039, AC-040. Detection can outlive custom settings.
             Check(saver.Games().Any(g => g.Game == "Source.exe" && g.Enabled && !g.HasProfile)
                 && saver.Load("source.exe", true).Thickness == 7, "profile deletion retains detection");
+            // AC-035/039. The source was deleted while a list was still open.
+            Check(ConfigThrows<InvalidDataException>(() => saver.LoadImportSource("source.exe")) &&
+                saver.LoadDetected("source.exe").Thickness == 7, "detection-only cannot impersonate import source");
             fallback.Thickness++;
             saver.Save(fallback);
             var inherited = saver.Load("SOURCE.exe", true);
@@ -259,6 +262,8 @@ class Checks
             saver.Save(inherited);
             Check(saver.Games().Any(g => !g.Enabled && g.HasProfile)
                 && saver.Load("Source.exe", true).Thickness == 9, "manual profile survives detection off");
+            Check(saver.LoadDetected("source.exe") == null && saver.LoadImportSource("SOURCE.exe").Thickness == 9,
+                "saved profile cannot impersonate detection");
             saver.DeleteGame("source.exe");
             Check(saver.Games().Length == 1, "delete non-detected game");
             saver.SetDetection("New.exe", true);

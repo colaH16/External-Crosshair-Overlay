@@ -38,7 +38,7 @@ namespace External_Crosshair_Overlay
             if (game == null) return;
             try
             {
-                SourceProfile = store.Load(game, game != "Default");
+                SourceProfile = store.LoadImportSource(game);
                 Alternate.IsEnabled = SourceProfile.Alternate != null;
                 Alternate.Content = Alternate.IsEnabled
                     ? "보조 모양 및 사용 여부 (" + (SourceProfile.UseAlternate ? "켜짐" : "꺼짐") + ")"

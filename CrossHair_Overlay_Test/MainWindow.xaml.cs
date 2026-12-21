@@ -422,9 +422,18 @@ namespace External_Crosshair_Overlay
                 return;
             }
             OverlayConfig next = config;
-            if (!same)
+            if (automatic || !same)
             {
-                try { next = store.Load(item.Game, saved || !item.IsWindow && item.Game != "Default"); }
+                try
+                {
+                    if (automatic)
+                    {
+                        var detected = store.LoadDetected(item.Game);
+                        if (detected == null) return;
+                        if (!same) next = detected;
+                    }
+                    else next = store.Load(item.Game, saved || !item.IsWindow && item.Game != "Default");
+                }
                 catch (Exception ex)
                 {
                     Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;

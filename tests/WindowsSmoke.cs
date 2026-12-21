@@ -582,6 +582,13 @@ class WindowsSmoke
             auto.Invoke(main, new object[] { live, active });
             if (attached.GetValue(main) != null || weight.Value != 8 || store.Load("Offline.exe", true).Thickness != 12)
                 throw new Exception("Disabling detection changed saved value or still auto-connected");
+            // AC-039. A settings update can outlive the in-memory detection list.
+            store.SetDetection("Offline.exe", true);
+            Click(main, "RefreshTargets");
+            store.SetDetection("Offline.exe", false);
+            auto.Invoke(main, new object[] { live, active });
+            if (attached.GetValue(main) != null || weight.Value != 8 || list.SelectedIndex != 0)
+                throw new Exception("Stale detection cache bypassed current registration");
             Console.WriteLine("PASS default inheritance and independent auto detection");
             // AC-021/036. A clean default map may be in a different XML order.
             var applyKeys = main.GetType().GetMethod("ApplyShortcuts", fields);
