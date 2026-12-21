@@ -127,6 +127,80 @@ class WindowsSmoke
     }
 
     // AC-036, AC-043: exercise the real editor against a private throwaway store.
+    // AC-043/019. Use real top-level HWNDs from the same process without
+    // creating a second executable, activating external apps or sending input.
+    static void SiblingWindows(ECO_MainGUI main)
+    {
+        int self;
+        using (var process = System.Diagnostics.Process.GetCurrentProcess()) self = process.Id;
+        var flags = System.Reflection.BindingFlags.NonPublic;
+        var enumerate = main.GetType().GetMethod("EnumerateTargets", flags | System.Reflection.BindingFlags.Static);
+        var production = main.GetType().GetMethod("RunningWindows", flags | System.Reflection.BindingFlags.Instance);
+        Func<int, bool> sameProcess = pid => pid == self;
+        Func<System.Collections.IEnumerable, System.Collections.Generic.List<IntPtr>> handles = rows =>
+        {
+            var result = new System.Collections.Generic.List<IntPtr>();
+            foreach (object row in rows)
+                result.Add((IntPtr)row.GetType().GetProperty("Handle").GetValue(row, null));
+            return result;
+        };
+        Func<System.Collections.Generic.List<IntPtr>> find = () => handles(
+            (System.Collections.IEnumerable)enumerate.Invoke(null, new object[] { sameProcess }));
+        var first = new Window { Title = "Game A", Width = 180, Height = 120, ShowActivated = false };
+        var second = new Window { Title = "Game B", Width = 180, Height = 120, ShowActivated = false };
+        var owned = new Window { Title = "Dialog", Width = 120, Height = 100, ShowActivated = false };
+        var hidden = new Window { Title = "Hidden", ShowActivated = false };
+        var tool = new Window { Title = "Tool", WindowStyle = WindowStyle.ToolWindow,
+            Width = 120, Height = 100, ShowActivated = false };
+        var overlay = new OverlayCrosshair();
+        try
+        {
+            first.Show();
+            second.Show();
+            owned.Owner = first;
+            owned.Show();
+            tool.Show();
+            var a = new WindowInteropHelper(first).Handle;
+            var b = new WindowInteropHelper(second).Handle;
+            var h = new WindowInteropHelper(hidden).EnsureHandle();
+            second.WindowState = WindowState.Minimized;
+            Idle();
+            var candidates = find();
+            if (!candidates.Contains(a) || !candidates.Contains(b) || candidates.Contains(h) ||
+                candidates.Contains(new WindowInteropHelper(owned).Handle) ||
+                candidates.Contains(new WindowInteropHelper(tool).Handle))
+                throw new Exception("Sibling, hidden, owned or tool window filtering");
+            var normal = handles((System.Collections.IEnumerable)production.Invoke(main, null));
+            if (normal.Contains(a) || normal.Contains(b)) throw new Exception("Included own windows");
+            var sight = (Reticle)overlay.FindName("Sight");
+            sight.Apply(new OverlayConfig(), null);
+            overlay.Track(a, Reach.Game);
+            if (!overlay.IsVisible) throw new Exception("Tracking first sibling");
+            overlay.Track(b, Reach.Game);
+            if (overlay.IsVisible) throw new Exception("Minimized target did not hide");
+            second.WindowState = WindowState.Normal;
+            Idle();
+            overlay.Track(b, Reach.Game);
+            if (!overlay.IsVisible) throw new Exception("Restored target stayed hidden");
+            second.Close();
+            second = null;
+            overlay.Track(b, Reach.Game);
+            candidates = find();
+            if (overlay.IsVisible || !candidates.Contains(a) || candidates.Contains(b))
+                throw new Exception("Closed sibling left a stale target");
+            Console.WriteLine("PASS sibling windows, self filter, minimize, restore and exit");
+        }
+        finally
+        {
+            overlay.Close();
+            tool.Close();
+            hidden.Close();
+            owned.Close();
+            if (second != null) second.Close();
+            first.Close();
+        }
+    }
+
     static void Profiles(ECO_MainGUI main)
     {
         var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
@@ -737,6 +811,7 @@ class WindowsSmoke
         config.ShowLineOutline = false;
         if (Draw(config)[center+3] != 0) throw new Exception("hidden ring");
         Console.WriteLine("PASS independent AA, 1px arms, ring and dot switch");
+        SiblingWindows(main);
         ObserveStartup(main);
         Profiles(main);
         app.Shutdown();

@@ -228,24 +228,54 @@ namespace External_Crosshair_Overlay
             BindTargets(list, RunningWindows());
         }
 
+        delegate bool WindowCallback(IntPtr hwnd, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+
         List<Target> RunningWindows()
         {
-            IntPtr mine = new WindowInteropHelper(this).Handle;
+            int self;
+            GetWindowThreadProcessId(new WindowInteropHelper(this).Handle, out self);
+            return EnumerateTargets(pid => pid != self);
+        }
+
+        // AC-043. One process can own several independent game windows. Only
+        // enumerate on list refresh, never during a keyboard/mouse event.
+        static List<Target> EnumerateTargets(Func<int, bool> includeProcess)
+        {
+            const uint Owner = 4;
+            const int ExtendedStyle = -20, ToolWindow = 0x80;
+            var handles = new List<IntPtr>();
+            EnumWindows((handle, data) => { handles.Add(handle); return true; }, IntPtr.Zero);
+            var names = new Dictionary<int, string>();
             var windows = new List<Target>();
-            foreach (var p in Process.GetProcesses())
-            using (p)
+            var caption = new System.Text.StringBuilder(512);
+            foreach (IntPtr handle in handles)
             {
-                try
+                int pid;
+                if (GetWindowThreadProcessId(handle, out pid) == 0 || !includeProcess(pid) ||
+                    !IsWindowVisible(handle) || GetWindow(handle, Owner) != IntPtr.Zero ||
+                    (GetWindowLong(handle, ExtendedStyle) & ToolWindow) != 0) continue;
+                caption.Clear();
+                if (GetWindowText(handle, caption, caption.Capacity) == 0) continue;
+                string title = caption.ToString();
+                if (string.IsNullOrWhiteSpace(title)) continue;
+                string game;
+                if (!names.TryGetValue(pid, out game))
                 {
-                    var h = p.MainWindowHandle;
-                    if (h == IntPtr.Zero || h == mine || string.IsNullOrWhiteSpace(p.MainWindowTitle)) continue;
-                    var game = p.ProcessName + ".exe";
-                    var window = new Target { Id = p.Id, Handle = h, Game = game,
-                        Title = game + "  ·  " + p.MainWindowTitle + "  (" + p.Id + ")" };
-                    windows.Add(window);
+                    try
+                    {
+                        using (var process = Process.GetProcessById(pid)) game = process.ProcessName + ".exe";
+                        names.Add(pid, game);
+                    }
+                    catch (ArgumentException) { continue; } // Process exited during refresh.
+                    catch (InvalidOperationException) { continue; }
+                    catch (Win32Exception) { continue; }
                 }
-                catch (InvalidOperationException) { } // Exited while enumerating.
-                catch (Win32Exception) { }
+                var candidate = new Target { Id = pid, Handle = handle, Game = game,
+                    Title = game + "  ·  " + title + "  (" + pid + ")" };
+                if (candidate.Alive) windows.Add(candidate);
             }
             return windows;
         }
