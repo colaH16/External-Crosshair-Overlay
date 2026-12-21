@@ -40,6 +40,34 @@ class WindowsSmoke
     }
 
     // AC-012: the largest gap still leaves real, unscaled segments above and below the dot.
+    static void CheckSaveLayout(ECO_MainGUI main, Border banner)
+    {
+        var root = (FrameworkElement)main.Content;
+        var save = (Button)main.FindName("SaveProfile");
+        var pages = (TabControl)main.FindName("Pages");
+        double width = root.Width, height = root.Height;
+        try
+        {
+            foreach (int clientWidth in new[] { 578, 1068 })
+            {
+                root.Width = clientWidth;
+                root.Height = clientWidth == 578 ? 492 : 910;
+                main.UpdateLayout();
+                var top = banner.TranslatePoint(new Point(), root);
+                var button = save.TranslatePoint(new Point(), root);
+                double gap = button.Y - top.Y - banner.ActualHeight;
+                if (top.X < -1 || top.Y < 0 || banner.ActualHeight < 30 ||
+                    Math.Abs(top.X + banner.ActualWidth - button.X - save.ActualWidth) > 2 ||
+                    gap < 0 || gap > 12 || button.Y + save.ActualHeight > root.ActualHeight + 1 ||
+                    pages.ActualHeight < 80 || pages.TranslatePoint(new Point(), root).Y + pages.ActualHeight > top.Y + 1)
+                    throw new Exception("Save failure not above the save button at " + clientWidth +
+                        " px, gap " + gap + ", editor height " + pages.ActualHeight);
+            }
+        }
+        finally { root.Width = width; root.Height = height; main.UpdateLayout(); }
+        Console.WriteLine("PASS save failure visible beside save at compact and full sizes");
+    }
+
     static void Layout(ECO_MainGUI main)
     {
         // The hosted desktop can cap HWND sizes below 1120x980. Arrange the actual
@@ -327,6 +355,22 @@ class WindowsSmoke
             Func<OverlayConfig> edit = () => (OverlayConfig)main.GetType().GetField("config", fields).GetValue(main);
             Func<OverlayConfig> output = () => (OverlayConfig)main.GetType().GetProperty("Output", fields).GetValue(main, null);
             Func<bool> dirty = () => (bool)main.GetType().GetProperty("HasChanges", fields).GetValue(main, null);
+            // AC-033/036/046. Verify the scope and reason separately from the
+            // transient status line and the file-error dialog.
+            var banner = (Border)main.FindName("SaveFailure");
+            var bannerTitle = (TextBlock)main.FindName("SaveFailureTitle");
+            var bannerDetail = (TextBlock)main.FindName("SaveFailureDetail");
+            Func<string> failureDetail = () =>
+            {
+                if (banner.Visibility != Visibility.Visible ||
+                    !bannerTitle.Text.Contains("\uC800\uC7A5 \uC2E4\uD328") ||
+                    !bannerTitle.Text.Contains("\uC774 \uD504\uB85C\uD544") ||
+                    !bannerTitle.Text.Contains("\uD558\uB098\uB3C4 \uC800\uC7A5\uB418\uC9C0") ||
+                    String.IsNullOrWhiteSpace(bannerDetail.Text))
+                    throw new Exception("Save failure must identify the whole unsaved profile and its cause");
+                return bannerDetail.Text;
+            };
+            if (banner.Visibility != Visibility.Collapsed) throw new Exception("Unexpected initial save failure");
             var weight = (Slider)main.FindName("Weight");
             var action = (Button)main.FindName("OpenTarget");
             Click(main, "RefreshTargets");
@@ -404,6 +448,9 @@ class WindowsSmoke
             list.SelectedIndex = 2;
             if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 3)
                 throw new Exception("Failed validation must prevent transition");
+            string colorReason = failureDetail();
+            if (!colorReason.Contains("\uC0C9\uC0C1") && !colorReason.Contains("#RRGGBB"))
+                throw new Exception("Invalid color missing from save failure");
             line.Value = color;
             var report = main.GetType().GetField("showSaveError", fields);
             var originalReport = report.GetValue(main);
@@ -416,6 +463,10 @@ class WindowsSmoke
                     Click(main, "SaveProfile");
             }
             finally { report.SetValue(main, originalReport); }
+            string lockReason = failureDetail();
+            if (lockReason == colorReason || (!lockReason.Contains("\uC0AC\uC6A9 \uC911") &&
+                !lockReason.Contains("\uC7A0\uAE08")))
+                throw new Exception("File lock must replace the previous color error in the banner");
             if (failure == null || !failure.Contains(store.FilePath) || !failure.Contains("\uC0AC\uC6A9 \uC911") ||
                 !dirty() || weight.Value != 13 || list.SelectedIndex != 1 || originalFile != File.ReadAllText(store.FilePath))
                 throw new Exception("Locked file must retain the draft and identify the file in use");
@@ -424,6 +475,8 @@ class WindowsSmoke
             if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
                 store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
                 throw new Exception("Save must use the old key and then change profile");
+            if (banner.Visibility != Visibility.Collapsed) throw new Exception("Save failure leaked into next editor");
+            Console.WriteLine("PASS profile-wide color and file-lock errors with independent dialog details");
             var legacy = store.Load("Offline.exe");
             if (legacy.Image != "missing-legacy-image.png" || legacy.ImageScale != 2.5 || legacy.ImageOpacity != 0 ||
                 main.FindName("PictureName") != null || main.FindName("Scale") != null || main.FindName("Alpha") != null)
@@ -488,6 +541,9 @@ class WindowsSmoke
             if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 5 ||
                 attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2)
                 throw new Exception("Invalid length must protect the editor while switching output");
+            Click(main, "SaveProfile");
+            if (!failureDetail().Contains("4096") || length.Text != "bad")
+                throw new Exception("Invalid length missing from save failure");
             length.SetCurrentValue(TextBox.TextProperty, "173");
             binding.UpdateSource();
             if (arm.Value != 173 || Validation.GetHasError(length)) throw new Exception("Length correction");
@@ -850,7 +906,8 @@ class WindowsSmoke
             currentInput().Buttons(8, 1001);
             weight.Value = 7; // Ensure a mistaken save would change the file.
             Click(main, "SaveProfile");
-            var adsMessage = ((TextBlock)main.FindName("Status")).Text;
+            var adsMessage = failureDetail();
+            CheckSaveLayout(main, banner);
             if (!adsUnchanged() || !dirty() || ads.Text != "1500" || weight.Value != 7 ||
                 !adsMessage.Contains("1000") || !adsMessage.Contains("200"))
                 throw new Exception("Invalid ADS must block saving other edits without discarding them");
@@ -861,7 +918,7 @@ class WindowsSmoke
             Click(main, "RevertProfile");
             if (!main.IsVisible || attached.GetValue(main) != foreign || dirty() || weight.Value != 6 ||
                 ads.Text != "200" || output().DelayMs(1) != 200 || !adsUnchanged() ||
-                currentInput().Disabled || currentInput().AlternateSelected)
+                currentInput().Disabled || currentInput().AlternateSelected || banner.Visibility != Visibility.Collapsed)
                 throw new Exception("Reverting changed settings must restore ADS and reset toggles");
             Console.WriteLine("PASS invalid ADS survives game switches, blocks save and reverts with changed settings");
 
@@ -883,11 +940,17 @@ class WindowsSmoke
             }
             finally { hide.SetValue(main, adsHide); }
             ads.Text = "bad";
+            Click(main, "SaveProfile");
+            if (!failureDetail().Contains("1000") || !adsUnchanged())
+                throw new Exception("Missing ADS save failure before correction");
             ads.Text = "375";
+            if (failureDetail().Contains("1000") || !adsUnchanged())
+                throw new Exception("Correction must retire the old error without an implicit save");
             Click(main, "SaveProfile");
             if (dirty() || output().DelayMs(1) != 375 || store.Load("Other.exe", true).DelayMs(1) != 375 ||
-                attached.GetValue(main) != foreign || prompts != 5)
+                attached.GetValue(main) != foreign || prompts != 5 || banner.Visibility != Visibility.Collapsed)
                 throw new Exception("Corrected ADS delay did not save to its own game");
+            Console.WriteLine("PASS ADS save failure clears on revert and successful save");
             activate(live);
             store.Save(beforeAds);
             Console.WriteLine("PASS tray close discards invalid ADS and corrected delay saves");

@@ -30,9 +30,13 @@ namespace External_Crosshair_Overlay
             return false;
         }
 
+        string DelayError(int index) =>
+            $"입력 탭 · {MouseNames[index]} 진입 지연에 0~{OverlayConfig.MaxDelayMs} 사이 정수를 입력하세요. 현재 {config.DelayMs(index)} ms 적용 중";
+
         void ReportDelayError(int index)
         {
-            Status.Text = $"입력 탭 · {MouseNames[index]} 지연 오류 · 적용 {config.DelayMs(index)} ms · 0~{OverlayConfig.MaxDelayMs} ms 정수만 허용";
+            Status.Text = DelayError(index);
+            RefreshSaveFailure();
         }
 
         void ShowDelay(int index)
@@ -70,6 +74,7 @@ namespace External_Crosshair_Overlay
             bool changed = value != config.DelayMs(index);
             config.AlternateDelayMs[index] = value;
             if (!CheckDelays()) return;
+            RefreshSaveFailure();
             if (changed) Status.Text = "보조 진입 지연 변경  ·  다음 누름부터 적용됩니다.";
             else if (field.IsKeyboardFocused) Status.Text = $"보조 진입 지연 {value} ms";
         }

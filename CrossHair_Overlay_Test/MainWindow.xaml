@@ -62,6 +62,19 @@
                 <TextBlock x:Name="PathText" FontSize="11" Foreground="#51566F" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </DockPanel>
+        <Border x:Name="SaveFailure" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                Margin="0,8,0,0" Padding="12,5" HorizontalAlignment="Right"
+                Background="#FDECEE" BorderBrush="#F2C4C9" BorderThickness="1" CornerRadius="7">
+            <StackPanel>
+                <TextBlock x:Name="SaveFailureTitle" FontWeight="Bold"
+                           Text="저장 실패 · 이 프로필의 변경 사항은 하나도 저장되지 않았습니다."
+                           Foreground="#8B101C"
+                           TextWrapping="Wrap" TextAlignment="Right"/>
+                <TextBlock x:Name="SaveFailureDetail" Margin="0,2,0,0"
+                           Foreground="#79202B"
+                           TextWrapping="Wrap" TextAlignment="Right"/>
+            </StackPanel>
+        </Border>
         <StackPanel DockPanel.Dock="Top">
                 <DockPanel Margin="0,0,0,6">
                     <TextBlock DockPanel.Dock="Left" FontSize="20" FontWeight="SemiBold" Text="Crosshair"/>
@@ -162,7 +175,8 @@
                             <TextBox x:Name="ArmText" DockPanel.Dock="Right" Width="60" Margin="6,0,0,0" Padding="4,2"
                                      TextAlignment="Right" VerticalContentAlignment="Center"
                                      IsEnabled="{Binding ElementName=Arm,Path=IsEnabled}" ToolTip="1–4096 px"
-                                     Text="{Binding ElementName=Arm,Path=Value,Mode=TwoWay,UpdateSourceTrigger=LostFocus}"/>
+                                     SourceUpdated="LengthCommitted"
+                                     Text="{Binding ElementName=Arm,Path=Value,Mode=TwoWay,UpdateSourceTrigger=LostFocus,NotifyOnSourceUpdated=True}"/>
                             <Slider x:Name="Arm" Minimum="1" Maximum="4096" LargeChange="10"/>
                         </DockPanel>
                         <Separator Margin="0,4"/>

@@ -125,7 +125,11 @@ namespace External_Crosshair_Overlay
             DockPanel.SetDock(PreviewArea, side ? Dock.Left : Dock.Top);
             PreviewArea.Margin = side ? new Thickness(0, 0, 18, 0) : new Thickness(0, 0, 0, 10);
             PreviewArea.Width = side ? Math.Min(e.NewSize.Width - 630, e.NewSize.Width * .43) : double.NaN;
-            PreviewArea.Height = side ? double.NaN : Math.Min(300, Math.Max(260, e.NewSize.Height - 165));
+            double height = Math.Min(300, Math.Max(260, e.NewSize.Height - 165));
+            // A compact window still needs room to reach the editor below the preview.
+            if (!side && SaveFailure.Visibility == Visibility.Visible)
+                height = Math.Min(height, Math.Max(0, e.NewSize.Height - 145));
+            PreviewArea.Height = side ? double.NaN : height;
         }
 
         void OnLoad(object sender, RoutedEventArgs e)
@@ -574,6 +578,7 @@ namespace External_Crosshair_Overlay
         void LoadProfile(OverlayConfig value, bool create = false, bool reconnect = false)
         {
             loading = true;
+            ClearSaveFailure();
             config = value;
             creating = create;
             SetConnection(reconnect);
@@ -886,6 +891,7 @@ namespace External_Crosshair_Overlay
             UpdateOffsets();
             UpdateVisibility();
             Track();
+            RefreshSaveFailure();
             if (!CheckDelays()) return;
             Status.Text = ColorsValid ? "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다."
                 : "색상을 #RRGGBB 형식으로 입력하세요.";
@@ -910,6 +916,7 @@ namespace External_Crosshair_Overlay
                     LoadProfile(restored);
                     SelectCurrent();
                 }
+                ClearSaveFailure();
                 Status.Text = ProfileName + "  ·  마지막 저장 또는 불러오기 상태로 돌아왔습니다.";
                 return true;
             }
@@ -925,17 +932,43 @@ namespace External_Crosshair_Overlay
             if (SaveProfile.IsEnabled) TrySave();
         }
 
+        // Keep the result of a save attempt separate from transient connection status.
+        string writeFailure;
+
+        string ValidationIssue()
+        {
+            int index = Array.IndexOf(invalidDelay, true);
+            if (index >= 0) return DelayError(index);
+            if (PendingLength) return "모양 탭에서 한쪽 길이를 확인하세요. 허용 범위는 1~4096 px입니다.";
+            if (!ColorsValid) return "모양 탭에서 색상을 #RRGGBB 형식으로 입력하세요.";
+            return null;
+        }
+
+        void ClearSaveFailure()
+        {
+            writeFailure = null;
+            SaveFailure.Visibility = Visibility.Collapsed;
+            SaveFailureDetail.Text = "";
+        }
+
+        void LengthCommitted(object sender, DataTransferEventArgs e) => RefreshSaveFailure();
+
+        void RefreshSaveFailure()
+        {
+            if (loading || SaveFailure.Visibility != Visibility.Visible) return;
+            SaveFailureDetail.Text = ValidationIssue() ?? writeFailure ?? "변경 사항을 반영하려면 다시 저장하세요.";
+        }
+
         bool TrySave()
         {
-            if (!CheckDelays()) return false;
-            if (PendingLength)
-            {
+            if (!InvalidDelay && PendingLength)
                 ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
-                if (PendingLength) { Status.Text = "선 길이를 확인하세요."; return false; }
-            }
-            if (!ColorsValid)
+            string issue = ValidationIssue();
+            if (issue != null)
             {
-                Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
+                Status.Text = "저장 실패  ·  " + ProfileName;
+                SaveFailureDetail.Text = issue;
+                SaveFailure.Visibility = Visibility.Visible;
                 return false;
             }
             // AC-036. Prepare both snapshots before committing. A failed write
@@ -951,9 +984,15 @@ namespace External_Crosshair_Overlay
             }
             catch (Exception ex)
             {
-                showSaveError(ConfigSaver.SaveFailureMessage(store.FilePath, ex));
+                var detail = ConfigSaver.SaveFailureMessage(store.FilePath, ex);
+                writeFailure = "파일 저장 오류 · " + detail.Split('\n')[0];
+                Status.Text = "저장 실패  ·  " + ProfileName;
+                SaveFailureDetail.Text = writeFailure;
+                SaveFailure.Visibility = Visibility.Visible;
+                showSaveError(detail);
                 return false;
             }
+            ClearSaveFailure();
             savedSnapshot = nextSnapshot;
             applied = nextApplied;
             creating = false;
