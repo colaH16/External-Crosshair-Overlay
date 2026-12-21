@@ -159,21 +159,96 @@ namespace External_Crosshair_Overlay
             Status.Text = ProfileName + "  ·  초기화한 설정을 확인하고 저장하세요.";
         }
 
-        void DeleteProfile(object sender, RoutedEventArgs e)
+        void ToggleDetection(object sender, RoutedEventArgs e)
         {
-            if (SameGame("Default") || !SaveProfile.IsEnabled || !savedTargets.ContainsKey(config.Game)) return;
-            if (MessageBox.Show(this, config.Game + "의 저장된 설정과 미저장 편집을 삭제하고 연결을 해제할까요?\n다른 게임과 기본 설정은 유지됩니다.",
-                "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!AutoDetect.IsEnabled || SameGame("Default")) return;
             try
             {
-                var defaults = store.Load("Default");
-                store.DeleteGame(config.Game);
-                target = null;
-                LoadProfile(defaults);
+                store.SetDetection(config.Game, AutoDetect.IsChecked == true);
                 Reload(null, null);
-                Status.Text = "게임 설정을 삭제했습니다.";
+                Status.Text = config.Game + (AutoDetect.IsChecked == true ? " 자동 탐지 켜짐" : " 자동 탐지 꺼짐");
             }
+            catch (Exception ex)
+            {
+                UpdateTargetActions();
+                Status.Text = "자동 탐지 저장 실패  ·  " + ex.GetBaseException().Message;
+            }
+        }
+
+        void DeleteProfile(object sender, RoutedEventArgs e)
+        {
+            Target row;
+            if (!SaveProfile.IsEnabled || !savedTargets.TryGetValue(config.Game, out row) || !row.HasProfile) return;
+            string effect = row.Auto ? "자동 탐지는 계속 사용합니다." : "자동 탐지는 꺼진 상태로 유지됩니다.";
+            if (MessageBox.Show(this, config.Game + "의 전용 설정과 미저장 편집을 모두 지우고 기본 설정을 따를까요?\n" + effect,
+                "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            try { RemoveOverride(); }
             catch (Exception ex) { Status.Text = "삭제 실패  ·  " + ex.GetBaseException().Message; }
+        }
+
+        void RemoveOverride()
+        {
+            var defaults = store.Load("Default");
+            defaults.Game = config.Game;
+            store.DeleteGame(config.Game);
+            LoadProfile(defaults);
+            Reload(null, null);
+            Status.Text = config.Game + "  ·  기본 설정 사용 중. 저장하면 게임 전용 설정이 생깁니다.";
+        }
+
+        void StorageMenu(object sender, RoutedEventArgs e)
+        {
+            var menu = StorageButton.ContextMenu;
+            menu.PlacementTarget = StorageButton;
+            menu.IsOpen = true;
+        }
+
+        void StorageOpening(object sender, RoutedEventArgs e)
+        {
+            var items = StorageButton.ContextMenu.Items;
+            var backup = (MenuItem)items[0];
+            try { backup.IsChecked = store.BackupEnabled; backup.IsEnabled = true; }
+            catch (Exception ex) { backup.IsEnabled = false; Status.Text = ex.GetBaseException().Message; }
+            ((MenuItem)items[1]).IsEnabled = store.HasBackup;
+        }
+
+        void ChangeBackup(object sender, RoutedEventArgs e)
+        {
+            var item = (MenuItem)sender;
+            try
+            {
+                store.SetBackup(item.IsChecked);
+                Status.Text = item.IsChecked ? "직전 정상 설정 백업 켜짐" : "백업 꺼짐  ·  기존 백업은 유지합니다.";
+            }
+            catch (Exception ex) { item.IsChecked = !item.IsChecked; Status.Text = ex.GetBaseException().Message; }
+        }
+
+        bool OfferRecovery()
+        {
+            if (MessageBox.Show(this, "직전 정상 설정으로 복구할까요? 손상된 파일은 별도로 보존합니다.\n" +
+                store.FilePath + ".bak", "설정 복구", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                MessageBoxResult.No) != MessageBoxResult.Yes) return false;
+            try { store.RestoreBackup(); return true; }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.GetBaseException().Message, "복구 실패");
+                return false;
+            }
+        }
+
+        void RecoverSettings(object sender, RoutedEventArgs e)
+        {
+            if (PendingLength || HasChanges) { Status.Text = "편집을 마친 뒤 복구하세요."; return; }
+            if (!OfferRecovery()) return;
+            try
+            {
+                var restored = store.Load("Default");
+                target = null;
+                LoadProfile(restored);
+                Reload(null, null);
+                Status.Text = "설정을 복구했습니다.";
+            }
+            catch (Exception ex) { Status.Text = ex.GetBaseException().Message; }
         }
     }
 }

@@ -232,6 +232,26 @@ class Checks
                 && xml(saver.Load("Default", true)) == fallbackBefore,
                 "AC-035 AC-040 delete only selected game");
 
+            // AC-031, AC-039, AC-040. Detection can outlive custom settings.
+            Check(saver.Games().Any(g => g.Game == "Source.exe" && g.Enabled && !g.HasProfile)
+                && saver.Load("source.exe", true).Thickness == 7, "profile deletion retains detection");
+            fallback.Thickness++;
+            saver.Save(fallback);
+            var inherited = saver.Load("SOURCE.exe", true);
+            Check(inherited.Game == "SOURCE.exe" && inherited.Thickness == 8, "live default inheritance");
+            saver.Save(inherited);
+            saver.SetDetection("source.exe", false);
+            inherited.Thickness++;
+            saver.Save(inherited);
+            Check(saver.Games().Any(g => !g.Enabled && g.HasProfile)
+                && saver.Load("Source.exe", true).Thickness == 9, "manual profile survives detection off");
+            saver.DeleteGame("source.exe");
+            Check(saver.Games().Length == 1, "delete non-detected game");
+            saver.SetDetection("New.exe", true);
+            Check(saver.Load("New.exe", true).Thickness == 8 && saver.SavedGames().Length == 1, "detect without save");
+            saver.SetDetection("New.exe", false);
+            Check(saver.Games().Length == 1, "forget default-only registration");
+
             var bytes = File.ReadAllBytes(saver.FilePath);
             foreach (var name in new[] { "Default", "default" })
             {
@@ -243,6 +263,63 @@ class Checks
             }
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    // AC-037, AC-038
+    static bool ConfigThrows<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return true; }
+        return false;
+    }
+
+    static void ConfigRecovery(string root)
+    {
+        var s = new ConfigSaver(Path.Combine(root, "recovery-" + Guid.NewGuid().ToString("N"), "t.exe"), false);
+        var bak = s.FilePath + ".bak";
+        var c = s.Load("a.exe");
+        c.Thickness = 11;
+        s.Save(c);
+        var first = File.ReadAllText(s.FilePath);
+        Check(first.Contains("schemaVersion=\"1\"") && !s.HasBackup, "version written");
+
+        c.Thickness = 12;
+        s.Save(c);
+        Check(s.HasBackup && File.ReadAllText(bak) == first, "backup on");
+        s.SetBackup(false);
+        c.Thickness = 13;
+        s.Save(c);
+        Check(!s.BackupEnabled && File.ReadAllText(bak) == first, "backup off");
+        Check(ConfigThrows<InvalidOperationException>(s.RestoreBackup)
+            && s.Load("a.exe").Thickness == 13, "healthy file protected");
+        Check(ConfigThrows<InvalidOperationException>(() => s.DeleteGame("default")), "Default protected");
+
+        File.WriteAllText(s.FilePath, "broken");
+        Check(ConfigThrows<InvalidOperationException>(() => s.Save(c))
+            && File.ReadAllText(s.FilePath) == "broken", "malformed preserved");
+        s.RestoreBackup();
+        Check(File.ReadAllText(s.FilePath) == first && s.HasBackup, "manual recovery");
+
+        var newer = "<ArrayOfOverlayConfig schemaVersion=\"2\" />";
+        File.WriteAllText(s.FilePath, newer);
+        Check(ConfigThrows<UnsupportedConfigVersionException>(() => s.Load("a.exe"))
+            && ConfigThrows<UnsupportedConfigVersionException>(() => s.Save(c))
+            && ConfigThrows<UnsupportedConfigVersionException>(() => s.DeleteGame("a.exe"))
+            && ConfigThrows<UnsupportedConfigVersionException>(s.RestoreBackup)
+            && File.ReadAllText(s.FilePath) == newer, "newer file protected");
+
+        File.WriteAllText(s.FilePath, "broken");
+        File.WriteAllText(bak, newer);
+        Check(ConfigThrows<UnsupportedConfigVersionException>(s.RestoreBackup)
+            && File.ReadAllText(s.FilePath) == "broken", "newer backup refused");
+        File.WriteAllText(bak, "broken backup");
+        Check(ConfigThrows<InvalidOperationException>(s.RestoreBackup)
+            && File.ReadAllText(s.FilePath) == "broken", "malformed backup refused");
+
+        File.WriteAllText(s.FilePath, "<ArrayOfOverlayConfig />");
+        s.Save(c);
+        s.DeleteGame("A.EXE");
+        Check(s.SavedGames().Length == 0, "legacy load and delete");
     }
 
     static void Main()
@@ -400,6 +477,7 @@ class Checks
         Directory.CreateDirectory(root);
         try
         {
+            ConfigRecovery(root);
             // AC-011, AC-014, AC-032: preserve all styles, including disabled alternates.
             var m = new ConfigSaver(Path.Combine(root, "migration.exe"), false);
             string xml = "<ArrayOfOverlayConfig><OverlayConfig Game='Old.exe'><DotOpacity>0</DotOpacity>" +

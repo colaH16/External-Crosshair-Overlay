@@ -2,15 +2,46 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Xml;
 using System.Xml.Serialization;
 
 namespace External_Crosshair_Overlay.Config
 {
+    public class UnsupportedConfigVersionException : InvalidOperationException
+    {
+        public UnsupportedConfigVersionException(string version)
+            : base("지원하지 않는 설정 파일 버전입니다: " + version) { }
+    }
+
+    public sealed class Detection
+    {
+        [XmlAttribute] public string Game { get; set; }
+        [XmlAttribute] public bool Enabled { get; set; }
+        [XmlIgnore] public bool HasProfile { get; set; }
+    }
+
+    // Legacy files are plain lists with the same root and no detection overrides.
+    [XmlRoot("ArrayOfOverlayConfig")]
+    public sealed class ProfileDocument
+    {
+        [XmlAttribute("schemaVersion")] public int Version { get; set; } = 1;
+        [XmlAttribute("backup")] public bool Backup { get; set; } = true;
+        [XmlElement("OverlayConfig", IsNullable = true)] public List<OverlayConfig> Profiles = new List<OverlayConfig>();
+        [XmlElement("Detection")] public List<Detection> Detection = new List<Detection>();
+    }
+
     public sealed class ConfigSaver
     {
-        static readonly XmlSerializer Serializer = new XmlSerializer(typeof(List<OverlayConfig>));
+        const int MaxBytes = 16 * 1024 * 1024;
+        static readonly XmlSerializer Serializer = new XmlSerializer(typeof(ProfileDocument));
+        static readonly XmlSerializer SnapshotSerializer = new XmlSerializer(typeof(OverlayConfig));
+
         public string FilePath { get; }
+        public bool BackupEnabled => Read().Backup;
+        public void SetBackup(bool enabled) => Update(doc => { doc.Backup = enabled; return true; });
+        public bool HasBackup => File.Exists(BackupPath);
+        string BackupPath => FilePath + ".bak";
 
         public ConfigSaver(string executable, bool documents)
         {
@@ -23,21 +54,37 @@ namespace External_Crosshair_Overlay.Config
             }
         }
 
-        List<OverlayConfig> Read()
+        static bool IsGame(string name) => !string.IsNullOrWhiteSpace(name) && !Same(name, "Default");
+
+        public Detection[] Games()
         {
-            if (!File.Exists(FilePath)) return new List<OverlayConfig>();
-            var options = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024 };
-            using (var reader = XmlReader.Create(FilePath, options))
-                return (List<OverlayConfig>)Serializer.Deserialize(reader);
+            var games = new Dictionary<string, Detection>(StringComparer.OrdinalIgnoreCase);
+            var doc = Read();
+            foreach (var profile in doc.Profiles)
+                if (IsGame(profile?.Game) && !games.ContainsKey(profile.Game))
+                    games.Add(profile.Game, new Detection { Game = profile.Game, Enabled = true, HasProfile = true });
+            foreach (var rule in doc.Detection)
+            {
+                if (!IsGame(rule?.Game)) continue;
+                Detection existing;
+                if (games.TryGetValue(rule.Game, out existing)) existing.Enabled = rule.Enabled;
+                else if (rule.Enabled) games.Add(rule.Game, rule);
+            }
+            return games.Values.OrderBy(x => x.Game, StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        public string[] SavedGames()
+        public string[] SavedGames() => Games().Where(x => x.HasProfile).Select(x => x.Game).ToArray();
+
+        public void SetDetection(string game, bool enabled)
         {
-            var comparer = StringComparer.OrdinalIgnoreCase;
-            return Read().Select(x => x?.Game)
-                .Where(name => !string.IsNullOrWhiteSpace(name) && !comparer.Equals(name, "Default"))
-                .Distinct(comparer).OrderBy(name => name, comparer).ToArray();
+            if (!IsGame(game)) throw new InvalidOperationException("게임을 먼저 선택하세요.");
+            Update(doc =>
+            {
+                doc.Detection.RemoveAll(x => Same(x?.Game, game));
+                if (enabled || doc.Profiles.Any(x => Same(x?.Game, game)))
+                    doc.Detection.Add(new Detection { Game = game, Enabled = enabled });
+                return true;
+            });
         }
 
         // Only snapshot at load/save and before leaving a profile, never on the input path.
@@ -45,19 +92,20 @@ namespace External_Crosshair_Overlay.Config
         {
             using (var output = new StringWriter())
             {
-                Serializer.Serialize(output, new List<OverlayConfig> { value });
+                SnapshotSerializer.Serialize(output, value);
                 return output.ToString();
             }
         }
 
         public OverlayConfig Load(string game, bool requireSaved = false)
         {
-            var profiles = Read();
-            var config = profiles.Find(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase));
-            if (config == null && requireSaved)
+            var doc = Read();
+            var profiles = doc.Profiles;
+            var config = profiles.Find(x => Same(x?.Game, game));
+            if (config == null && requireSaved && !doc.Detection.Any(x => Same(x?.Game, game) && x.Enabled))
                 throw new InvalidDataException("저장된 게임을 찾을 수 없습니다. 목록을 새로 고쳐 주세요.");
             if (config == null)
-                config = profiles.Find(x => x?.Game == "Default") ?? new OverlayConfig();
+                config = profiles.Find(x => Same(x?.Game, "Default")) ?? new OverlayConfig();
             config.Game = game;
             config.Normalize();
             return config;
@@ -65,36 +113,178 @@ namespace External_Crosshair_Overlay.Config
 
         public void Save(OverlayConfig config)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            // Read again to preserve other games, including edits made outside the app.
-            // A malformed file must never be silently replaced with a single profile.
-            var profiles = Read();
-            profiles.RemoveAll(x => string.Equals(x?.Game, config.Game, StringComparison.OrdinalIgnoreCase));
-            profiles.Add(config);
-            Write(profiles);
+            if (config == null) throw new ArgumentNullException(nameof(config));
+            Update(doc =>
+            {
+                var profiles = doc.Profiles;
+                profiles.RemoveAll(x => Same(x?.Game, config.Game));
+                profiles.Add(config);
+                return true;
+            });
         }
 
         public void DeleteGame(string game)
         {
-            if (string.IsNullOrWhiteSpace(game) || string.Equals(game, "Default", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("기본 설정은 삭제할 수 없습니다.");
-            var profiles = Read();
-            if (profiles.RemoveAll(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase)) == 0)
-                throw new InvalidOperationException("이미 삭제된 게임입니다. 목록을 새로 고쳐 주세요.");
-            Write(profiles);
+            if (string.IsNullOrWhiteSpace(game))
+                throw new ArgumentException("게임 이름이 필요합니다.", nameof(game));
+            if (Same(game, "Default"))
+                throw new InvalidOperationException("Default 설정은 삭제할 수 없습니다.");
+            Update(doc =>
+            {
+                if (doc.Profiles.RemoveAll(x => Same(x?.Game, game)) == 0)
+                    throw new InvalidOperationException("저장된 게임 설정이 없습니다.");
+                bool detect = doc.Detection.LastOrDefault(x => Same(x?.Game, game))?.Enabled ?? true;
+                doc.Detection.RemoveAll(x => Same(x?.Game, game));
+                if (detect) doc.Detection.Add(new Detection { Game = game, Enabled = true });
+                return true;
+            });
         }
 
-        void Write(List<OverlayConfig> profiles)
+        public void RestoreBackup()
         {
+            Locked(() =>
+            {
+                byte[] backup;
+                using (var source = Open(BackupPath))
+                    backup = ReadBytes(source);
+                Parse(backup); // Refuse a newer or malformed backup.
+
+                using (var guard = File.Exists(FilePath) ? Open(FilePath) : null)
+                {
+                    var current = guard == null ? null : ReadBytes(guard);
+                    if (current != null && !IsDamaged(current))
+                        throw new InvalidOperationException("정상 설정 파일은 백업으로 덮어쓰지 않습니다.");
+                    // Preserve the damaged bytes separately, leaving the known-good backup intact.
+                    Commit(current, backup, current == null ? null : FilePath + "." + Guid.NewGuid().ToString("N") + ".damaged");
+                }
+            });
+        }
+
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        ProfileDocument Read()
+        {
+            if (!File.Exists(FilePath)) return new ProfileDocument();
+            using (var input = Open(FilePath))
+                return Parse(ReadBytes(input));
+        }
+
+        void Update(Func<ProfileDocument, bool> change)
+        {
+            Locked(() =>
+            {
+                // The open handle blocks in-place writers until the update is done.
+                using (var guard = File.Exists(FilePath) ? Open(FilePath) : null)
+                {
+                    var original = guard == null ? null : ReadBytes(guard);
+                    if (original == null && HasBackup)
+                        throw new InvalidOperationException("설정 파일이 없고 백업이 있습니다. 먼저 복원해 주세요.");
+                    var profiles = original == null ? new ProfileDocument() : Parse(original);
+                    if (!change(profiles)) return;
+                    var content = Serialize(profiles);
+                    if (original != null && original.SequenceEqual(content)) return;
+                    Commit(original, content, profiles.Backup ? BackupPath : null);
+                }
+            });
+        }
+
+        // expected == null means that the destination must not exist.
+        void Commit(byte[] expected, byte[] content, string backupPath)
+        {
+            Parse(content); // Never publish a file that cannot be read back.
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    Serializer.Serialize(output, profiles);
-                if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
-                else File.Move(temp, FilePath);
+                {
+                    output.Write(content, 0, content.Length);
+                    output.Flush(true);
+                }
+                if (expected == null)
+                {
+                    File.Move(temp, FilePath); // Fails if a file has appeared.
+                    return;
+                }
+                // Detect an external editor that swapped the file by renaming.
+                using (var latest = Open(FilePath))
+                    if (!ReadBytes(latest).SequenceEqual(expected))
+                        throw new IOException("설정 파일이 외부에서 변경되었습니다. 다시 시도해 주세요.");
+                File.Replace(temp, FilePath, backupPath);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        void Locked(Action action)
+        {
+            // Serialize short, infrequent profile writes between local instances.
+            using (var mutex = new Mutex(false, "ExternalCrosshairOverlay.ProfileWrite"))
+            {
+                try
+                {
+                    if (!mutex.WaitOne(2000)) throw new IOException("설정 파일이 사용 중입니다.");
+                }
+                catch (AbandonedMutexException) { } // Ownership was acquired.
+                try { action(); }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        static FileStream Open(string path) =>
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+        // Read before parsing, so that an I/O error is never mistaken for damaged XML.
+        static byte[] ReadBytes(FileStream input)
+        {
+            // IOException, not "damaged": an oversized file must not be restored over.
+            if (input.Length > MaxBytes) throw new IOException("설정 파일이 너무 큽니다.");
+            using (var output = new MemoryStream())
+            {
+                input.CopyTo(output);
+                return output.ToArray();
+            }
+        }
+
+        static bool IsDamaged(byte[] data)
+        {
+            try { Parse(data); return false; }
+            catch (UnsupportedConfigVersionException) { throw; }
+            catch (InvalidOperationException) { return true; }
+        }
+
+        static ProfileDocument Parse(byte[] data)
+        {
+            var options = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024 };
+            try
+            {
+                using (var input = new MemoryStream(data, false))
+                using (var reader = XmlReader.Create(input, options))
+                {
+                    reader.MoveToContent();
+                    // Check the version before the body, which a newer app may have changed.
+                    var version = reader.GetAttribute("schemaVersion");
+                    if (version != null && version != "1")
+                        throw new UnsupportedConfigVersionException(version);
+                    var profiles = (ProfileDocument)Serializer.Deserialize(reader);
+                    if (profiles == null) throw new InvalidOperationException("빈 설정 문서입니다.");
+                    while (reader.Read()) { } // Reject trailing garbage.
+                    return profiles;
+                }
+            }
+            catch (XmlException error)
+            {
+                throw new InvalidOperationException("설정 파일이 손상되었습니다.", error);
+            }
+        }
+
+        static byte[] Serialize(ProfileDocument document)
+        {
+            using (var output = new MemoryStream())
+            {
+                Serializer.Serialize(output, document);
+                return output.ToArray();
+            }
         }
     }
 }

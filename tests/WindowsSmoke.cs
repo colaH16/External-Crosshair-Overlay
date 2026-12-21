@@ -349,6 +349,30 @@ class WindowsSmoke
                 throw new Exception("Primary reset changed unrelated profile");
             Click(main, "SaveProfile");
             Console.WriteLine("PASS selective profile import and unsaved section reset");
+            // AC-039/040. Removing an override must leave detection and the current HWND intact.
+            chosen = new WindowInteropHelper(main).Handle;
+            auto.Invoke(main, new object[] { live, active });
+            main.GetType().GetMethod("RemoveOverride", fields).Invoke(main, null);
+            var detect = (CheckBox)main.FindName("AutoDetect");
+            if (detect.IsChecked != true || attached.GetValue(main) != live || list.SelectedIndex != 1 ||
+                store.SavedGames().Length != 1 || store.Games().Length != 2)
+                throw new Exception("Deleting the override dropped the connection or registration");
+            Click(main, "OpenTarget");
+            list.SelectedIndex = 0;
+            weight.Value = 8;
+            Click(main, "SaveProfile");
+            auto.Invoke(main, new object[] { live, active });
+            if (weight.Value != 8 || attached.GetValue(main) != live || list.SelectedIndex != 1)
+                throw new Exception("Detection did not use latest default");
+            weight.Value = 12;
+            Click(main, "SaveProfile");
+            detect.IsChecked = false;
+            detect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            list.SelectedIndex = 0;
+            auto.Invoke(main, new object[] { live, active });
+            if (attached.GetValue(main) != null || weight.Value != 8 || store.Load("Offline.exe", true).Thickness != 12)
+                throw new Exception("Disabling detection changed saved value or still auto-connected");
+            Console.WriteLine("PASS default inheritance and independent auto detection");
             main.Close();
             if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");

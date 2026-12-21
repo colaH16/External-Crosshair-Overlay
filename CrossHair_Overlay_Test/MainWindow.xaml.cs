@@ -31,11 +31,14 @@ namespace External_Crosshair_Overlay
             public string Game { get; set; }
             public IntPtr Handle { get; set; }
             public int Id { get; set; }
+            public bool Auto { get; set; } = true;
+            public bool HasProfile { get; set; } = true;
+            public string Detail => (!HasProfile ? " · 기본값" : "") + (!Auto ? " · 수동" : "");
             public readonly List<Target> Windows = new List<Target>();
             public void AddCandidate(Target window)
             {
                 Windows.Add(window);
-                Title = Game + " (실행 중)";
+                Title = Game + " (실행 중)" + Detail;
             }
             public bool Matches(Target window) => window != null && IsWindow &&
                 Handle == window.Handle && Id == window.Id;
@@ -134,11 +137,24 @@ namespace External_Crosshair_Overlay
             PathText.Text = store.FilePath;
             PathText.ToolTip = store.FilePath;
             OverlayConfig initial;
-            try { initial = store.Load("Default"); }
+            try
+            {
+                if (!File.Exists(store.FilePath) && store.HasBackup) OfferRecovery();
+                initial = store.Load("Default");
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message, "설정 읽기 실패");
-                initial = new OverlayConfig();
+                if (ex is InvalidOperationException && !(ex is UnsupportedConfigVersionException) &&
+                    store.HasBackup && OfferRecovery())
+                {
+                    try { initial = store.Load("Default"); }
+                    catch (Exception retry) { MessageBox.Show(this, retry.Message, "복구 후 읽기 실패"); Close(); return; }
+                }
+                else
+                {
+                    MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message, "설정 읽기 실패");
+                    initial = new OverlayConfig();
+                }
             }
             LoadProfile(initial);
             Reload(null, null);
@@ -185,8 +201,12 @@ namespace External_Crosshair_Overlay
             var list = new List<Target> { new Target { Title = "기본 설정", Game = "Default" } };
             try
             {
-                foreach (var game in store.SavedGames())
-                    list.Add(new Target { Title = game, Game = game });
+                foreach (var game in store.Games())
+                {
+                    var row = new Target { Game = game.Game, Auto = game.Enabled, HasProfile = game.HasProfile };
+                    row.Title = row.Game + row.Detail;
+                    list.Add(row);
+                }
             }
             catch (Exception ex)
             {
@@ -285,7 +305,15 @@ namespace External_Crosshair_Overlay
             ImportButton.IsEnabled = !pending && (!SameGame("Default") || savedTargets.Count > 0);
             var actions = ManageButton.ContextMenu.Items;
             ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
-            ((MenuItem)actions[actions.Count - 1]).IsEnabled = savedTargets.ContainsKey(config.Game);
+            Target current;
+            bool known = savedTargets.TryGetValue(config.Game, out current);
+            ((MenuItem)actions[actions.Count - 1]).IsEnabled = known && current.HasProfile;
+            AutoDetect.Visibility = SameGame("Default") ? Visibility.Collapsed : Visibility.Visible;
+            AutoDetect.IsEnabled = !pending;
+            AutoDetect.IsChecked = known && current.Auto;
+            if (!SameGame("Default"))
+                Profile.Text = config.Game + (known && !current.HasProfile ? " · 기본값" : "") +
+                    (target == null ? "  ·  편집" : "  ·  연결됨");
             SaveProfile.ToolTip = pending ? "먼저 선택한 창에 연결하세요." : SaveLabel.Text;
             ConnectSaved.Visibility = item != null && item.Windows.Count != 0
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -545,7 +573,8 @@ namespace External_Crosshair_Overlay
                 catch (InvalidOperationException) { return; }
                 catch (Win32Exception) { return; }
                 observedWindow = current;
-                if (!savedTargets.ContainsKey(game)) return;
+                Target match;
+                if (!savedTargets.TryGetValue(game, out match) || !match.Auto) return;
                 var caption = new System.Text.StringBuilder(512);
                 GetWindowText(current, caption, caption.Capacity);
                 AutoConnect(new Target { Handle = current, Id = pid, Game = game,
@@ -555,7 +584,8 @@ namespace External_Crosshair_Overlay
 
         void AutoConnect(Target candidate, Func<IntPtr> activeWindow)
         {
-            if (!savedTargets.ContainsKey(candidate.Game) || candidate.Matches(target) ||
+            Target profile;
+            if (!savedTargets.TryGetValue(candidate.Game, out profile) || !profile.Auto || candidate.Matches(target) ||
                 candidate.Handle != activeWindow() || !candidate.Alive) return;
             Open(candidate, true, activeWindow);
         }
