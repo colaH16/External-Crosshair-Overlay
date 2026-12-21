@@ -47,6 +47,8 @@
                     BorderThickness="0" Padding="16,9" Click="Save">
                 <TextBlock x:Name="SaveLabel" Text="설정 저장" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
             </Button>
+            <Button DockPanel.Dock="Right" x:Name="RevertProfile" Content="되돌리기" Click="RevertClicked"
+                    ToolTip="현재 프로필의 미저장 편집을 버리고 마지막 저장 또는 불러오기 상태로 돌아갑니다."/>
             <Button DockPanel.Dock="Right" Content="저장 설정 ▾" Click="StorageMenu" x:Name="StorageButton">
                 <Button.ContextMenu>
                     <ContextMenu Opened="StorageOpening">
@@ -331,9 +333,9 @@
                               HorizontalAlignment="Left" Click="RepairLoginClicked"/>
                       <CheckBox Margin="0,8" x:Name="StartTrayCheck" Content="설정 창을 트레이로 숨겨 시작" Click="StartupChanged"/>
                       <CheckBox Margin="0,8" x:Name="MinTrayCheck" Content="최소화하면 트레이로 보내기" Click="StartupChanged"/>
-                      <CheckBox Margin="0,8" x:Name="CloseTrayCheck" Content="닫으면 종료하지 않고 트레이로 보내기" Click="StartupChanged"/>
+                      <CheckBox Margin="0,8" x:Name="CloseTrayCheck" Content="닫으면 미저장 편집을 되돌리고 트레이로 보내기" Click="StartupChanged"/>
                       <TextBlock TextWrapping="Wrap" Foreground="#51566F" Margin="0,10,0,0"
-                        Text="이 옵션들은 즉시 반영됩니다. 트레이 아이콘을 두 번 누르면 설정 창이 열립니다. 앱을 끝내려면 트레이 메뉴에서 종료를 선택하세요."/>
+                        Text="최소화하면 편집을 유지합니다. 닫아서 트레이로 보내면 게임 연결은 유지하고 미저장 편집만 버립니다. 아이콘을 두 번 누르면 창이 열립니다. 앱을 끝내려면 트레이 메뉴에서 종료를 선택하세요."/>
                     </StackPanel>
                     <TextBlock x:Name="StartupStatus" Margin="0,8,0,0" TextWrapping="Wrap"/>
                   </StackPanel>

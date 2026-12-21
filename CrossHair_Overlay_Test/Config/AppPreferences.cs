@@ -13,7 +13,7 @@ namespace External_Crosshair_Overlay.Config
         public int IdleSeconds { get; set; }
         public bool StartInTray { get; set; }
         public bool MinimizeToTray { get; set; } = true;
-        public bool CloseToTray { get; set; }
+        public bool CloseToTray { get; set; } = true;
 
         public static AppPreferences Load(string file)
         {

@@ -359,6 +359,30 @@ class WindowsSmoke
             if (detect.IsChecked != true || attached.GetValue(main) != live || list.SelectedIndex != 1 ||
                 store.SavedGames().Length != 1 || store.Games().Length != 2)
                 throw new Exception("Deleting the override dropped the connection or registration");
+            // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
+            var hide = main.GetType().GetField("hideToTray", fields);
+            hide.SetValue(main, new Action(main.Hide));
+            var beforeClose = File.ReadAllText(store.FilePath);
+            var inherited = weight.Value;
+            weight.Value = 16;
+            line.Value = "#ZZ";
+            length.SetCurrentValue(TextBox.TextProperty, "invalid");
+            binding.UpdateSource();
+            main.Close();
+            Idle();
+            if (main.IsVisible || attached.GetValue(main) != live || weight.Value != inherited ||
+                !line.Valid || binding.IsDirty || Validation.GetHasError(length) || length.Text == "invalid" ||
+                prompts != 5 || store.SavedGames().Length != 1 || File.ReadAllText(store.FilePath) != beforeClose)
+                throw new Exception("Tray close must revert invalid edits without saving or detaching");
+            main.Show();
+            Idle();
+            weight.Value = 17;
+            Click(main, "RevertProfile");
+            if (!main.IsVisible || attached.GetValue(main) != live || weight.Value != inherited ||
+                detect.IsChecked != true || prompts != 5 || File.ReadAllText(store.FilePath) != beforeClose)
+                throw new Exception("Revert must leave the editor and detection active");
+            hide.SetValue(main, null);
+            Console.WriteLine("PASS close to tray and manual revert keep connection and default inheritance");
             Click(main, "OpenTarget");
             list.SelectedIndex = 0;
             weight.Value = 8;

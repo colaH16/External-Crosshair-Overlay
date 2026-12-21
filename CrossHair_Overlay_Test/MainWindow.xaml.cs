@@ -123,6 +123,7 @@ namespace External_Crosshair_Overlay
 
         void OnLoad(object sender, RoutedEventArgs e)
         {
+            if (input != null) return; // Reopening from the tray keeps this session alive.
             try
             {
                 LoadStartupPreferences();
@@ -312,7 +313,8 @@ namespace External_Crosshair_Overlay
             // An unregistered window needs an explicit connection before it can be edited.
             bool pending = item != null && item.IsWindow && !item.Matches(target);
             Pages.IsEnabled = SaveProfile.IsEnabled = ManageButton.IsEnabled = !pending;
-            ImportButton.IsEnabled = !pending && (!SameGame("Default") || savedTargets.Count > 0);
+            RevertProfile.IsEnabled = !pending;
+            ImportButton.IsEnabled = !pending && (!SameGame("Default") || savedTargets.Values.Any(row => row.HasProfile));
             var actions = ManageButton.ContextMenu.Items;
             ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
             Target current;
@@ -746,6 +748,39 @@ namespace External_Crosshair_Overlay
             Track();
             Status.Text = ColorsValid ? "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다."
                 : "색상을 #RRGGBB 형식으로 입력하세요.";
+        }
+
+        void RevertClicked(object sender, RoutedEventArgs e)
+        {
+            if (!profileDialog && RevertProfile.IsEnabled) RevertEdits();
+        }
+
+        bool RevertEdits()
+        {
+            if (config == null || savedSnapshot == null) return false;
+            try
+            {
+                if (PendingLength || HasChanges)
+                {
+                    var restored = ConfigSaver.RestoreSnapshot(savedSnapshot);
+                    // Replace pending/invalid text even if the slider value did not change.
+                    ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+                    LoadProfile(restored, true);
+                    SelectCurrent();
+                }
+                else
+                {
+                    // A rejected delay may still be displayed even when the model is clean.
+                    for (int i = 0; i < delayFields.Length; i++) ShowDelay(i);
+                }
+                Status.Text = ProfileName + "  ·  마지막 저장 또는 불러오기 상태로 돌아왔습니다.";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Status.Text = "되돌리기 실패  ·  " + ex.GetBaseException().Message;
+                return false;
+            }
         }
 
         void Save(object sender, RoutedEventArgs e)

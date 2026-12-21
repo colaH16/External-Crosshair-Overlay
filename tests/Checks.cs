@@ -323,8 +323,10 @@ class Checks
         Check(ConfigThrows<InvalidOperationException>(s.RestoreBackup)
             && File.ReadAllText(s.FilePath) == "broken", "malformed backup refused");
 
-        File.WriteAllText(s.FilePath, "<ArrayOfOverlayConfig />");
+        File.WriteAllText(s.FilePath, "<ArrayOfOverlayConfig><OverlayConfig Game='A.exe'/></ArrayOfOverlayConfig>");
+        Check(s.Games().Single().Enabled, "old game automatically detected");
         s.Save(c);
+        Check(s.Games().Single().Enabled, "old game detection retained after update");
         s.DeleteGame("A.EXE");
         Check(s.SavedGames().Length == 0, "legacy load and delete");
     }
@@ -577,17 +579,18 @@ class Checks
             // AC-041/042. No registry, login or real tray access in tests.
             string prefs = Path.Combine(root, "options.xml");
             var options = AppPreferences.Load(prefs);
-            Check(!options.StartInTray && options.MinimizeToTray && !options.CloseToTray &&
+            Check(!options.StartInTray && options.MinimizeToTray && options.CloseToTray &&
                 !File.Exists(prefs), "tray defaults with no startup writes");
             Check(options.IdleSeconds == 0 && options.Location == LocationPreference.Auto, "idle and location defaults");
             options.IdleSeconds = 120;
             options.Location = LocationPreference.Documents;
-            options.StartInTray = options.CloseToTray = true;
+            options.StartInTray = true;
+            options.CloseToTray = false;
             options.MinimizeToTray = false;
             options.Save(prefs);
             var readPrefs = AppPreferences.Load(prefs);
             Check(readPrefs.IdleSeconds == 120 && readPrefs.Location == LocationPreference.Documents, "idle and location roundtrip");
-            Check(readPrefs.StartInTray && !readPrefs.MinimizeToTray && readPrefs.CloseToTray, "tray options roundtrip");
+            Check(readPrefs.StartInTray && !readPrefs.MinimizeToTray && !readPrefs.CloseToTray, "tray options roundtrip");
             File.WriteAllText(prefs, "<AppPreferences Version='2'/>");
             Check(ConfigThrows<InvalidDataException>(() => options.Save(prefs)) &&
                 File.ReadAllText(prefs).Contains("Version='2'"), "keep newer preferences");

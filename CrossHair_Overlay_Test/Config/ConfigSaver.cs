@@ -116,6 +116,15 @@ namespace External_Crosshair_Overlay.Config
             }
         }
 
+        // Undo only the active profile, even when it inherited Default and never had a file.
+        internal static OverlayConfig RestoreSnapshot(string snapshot)
+        {
+            using (var text = new StringReader(snapshot))
+            using (var reader = XmlReader.Create(text, new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+                return (OverlayConfig)SnapshotSerializer.Deserialize(reader);
+        }
+
         public OverlayConfig Load(string game, bool requireSaved = false)
         {
             var doc = Read();

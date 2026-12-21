@@ -29,6 +29,9 @@ namespace External_Crosshair_Overlay
 
         AppPreferences startup = new AppPreferences();
         Forms.NotifyIcon tray;
+        Action hideToTray;
+        bool CanHideWindow => hideToTray != null && !exitRequested && !leaveApproved &&
+            !profileDialog && IsWindowEnabled(new WindowInteropHelper(this).Handle);
         System.Drawing.Icon trayIcon;
         WindowState restoreState = WindowState.Normal;
         bool exitRequested, leaveApproved, overlayHiddenByTray, pauseDetection;
@@ -156,20 +159,21 @@ namespace External_Crosshair_Overlay
                 ContextMenuStrip = menu,
                 Visible = true
             };
+            hideToTray = Hide;
             tray.DoubleClick += (s, e) => ShowFromTray();
             StateChanged += TrayStateChanged;
             Application.Current.SessionEnding += TraySessionEnding;
 
             if (startup.StartInTray) Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (tray != null && !exitRequested && StartupPanel.IsEnabled) Hide();
+                if (CanHideWindow && StartupPanel.IsEnabled) hideToTray();
             }));
         }
 
         void TrayStateChanged(object sender, EventArgs e)
         {
             if (WindowState != WindowState.Minimized) restoreState = WindowState;
-            else if (tray != null && startup.MinimizeToTray) Hide();
+            else if (startup.MinimizeToTray && CanHideWindow) hideToTray();
         }
 
         void ShowFromTray()
@@ -191,9 +195,17 @@ namespace External_Crosshair_Overlay
 
         bool HideInsteadOfClose(CancelEventArgs e)
         {
-            if (tray == null || !startup.CloseToTray || exitRequested || leaveApproved) return false;
+            if (hideToTray == null || !startup.CloseToTray || exitRequested || leaveApproved) return false;
             e.Cancel = true;
-            Dispatcher.BeginInvoke(new Action(() => { if (tray != null && !exitRequested) Hide(); }));
+            if (!CanHideWindow) return true;
+            // WPF cannot hide during Closing. Keep the input/tracking session and HWND.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!CanHideWindow || !RevertEdits()) return;
+                SyncPreferences();
+                ShowLocation();
+                hideToTray();
+            }));
             return true;
         }
 
@@ -209,6 +221,7 @@ namespace External_Crosshair_Overlay
         void DisposeTray()
         {
             if (tray == null) return;
+            hideToTray = null;
             StateChanged -= TrayStateChanged;
             Application.Current.SessionEnding -= TraySessionEnding;
             tray.Visible = false;
