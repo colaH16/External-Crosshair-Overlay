@@ -81,8 +81,8 @@ namespace External_Crosshair_Overlay.Config
             Update(doc =>
             {
                 doc.Detection.RemoveAll(x => Same(x?.Game, game));
-                if (enabled || doc.Profiles.Any(x => Same(x?.Game, game)))
-                    doc.Detection.Add(new Detection { Game = game, Enabled = enabled });
+                // An explicit opt-out survives removing and recreating the override.
+                doc.Detection.Add(new Detection { Game = game, Enabled = enabled });
                 return true;
             });
         }
@@ -135,7 +135,7 @@ namespace External_Crosshair_Overlay.Config
                     throw new InvalidOperationException("저장된 게임 설정이 없습니다.");
                 bool detect = doc.Detection.LastOrDefault(x => Same(x?.Game, game))?.Enabled ?? true;
                 doc.Detection.RemoveAll(x => Same(x?.Game, game));
-                if (detect) doc.Detection.Add(new Detection { Game = game, Enabled = true });
+                doc.Detection.Add(new Detection { Game = game, Enabled = detect });
                 return true;
             });
         }

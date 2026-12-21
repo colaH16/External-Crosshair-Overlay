@@ -251,6 +251,10 @@ class Checks
             Check(saver.Load("New.exe", true).Thickness == 8 && saver.SavedGames().Length == 1, "detect without save");
             saver.SetDetection("New.exe", false);
             Check(saver.Games().Length == 1, "forget default-only registration");
+            saver.Save(new OverlayConfig { Game = "new.exe" });
+            saver.Save(new OverlayConfig { Game = "SOURCE.exe" });
+            Check(saver.Games().Count(g => g.HasProfile && !g.Enabled) == 2,
+                "disabled detection survives both deletion and default-only registration");
 
             var bytes = File.ReadAllBytes(saver.FilePath);
             foreach (var name in new[] { "Default", "default" })
