@@ -39,7 +39,7 @@ namespace External_Crosshair_Overlay
             try
             {
                 SourceProfile = store.LoadImportSource(game);
-                Alternate.IsEnabled = SourceProfile.Alternate != null;
+                Alternate.IsEnabled = SourceProfile.HasAlternateStyle;
                 Alternate.Content = Alternate.IsEnabled
                     ? "보조 모양 및 사용 여부 (" + (SourceProfile.UseAlternate ? "켜짐" : "꺼짐") + ")"
                     : "보조 모양 없음";
@@ -115,9 +115,6 @@ namespace External_Crosshair_Overlay
             loading = true;
             try
             {
-                if ((sections & SettingSections.Primary) != 0) pictures[0] = ReadImage(config.Image);
-                if ((sections & SettingSections.Alternate) != 0)
-                    pictures[1] = config.UseAlternate ? ReadImage(config.Alternate?.Image) : null;
                 editingAlternate &= config.UseAlternate;
                 EnableAlternate.IsChecked = config.UseAlternate;
                 EditorChoice.IsEnabled = config.UseAlternate;
@@ -153,12 +150,14 @@ namespace External_Crosshair_Overlay
             switch (section)
             {
                 case "Primary": config.CopyFrom(new SightStyle()); changed = SettingSections.Primary; break;
-                case "Alternate": config.Alternate = new SightStyle(); changed = SettingSections.Alternate; break;
+                case "Alternate":
+                    if (!config.HasAlternateStyle) return;
+                    config.Alternate.CopyFrom(new SightStyle());
+                    changed = SettingSections.Alternate;
+                    break;
                 case "Input": config.ResetInputSettings(); changed = SettingSections.Mouse | SettingSections.Keyboard; break;
                 case "All":
-                    config.CopyFrom(new SightStyle());
-                    config.UseAlternate = false;
-                    config.Alternate = null;
+                    config.ResetAllStyles();
                     config.OffsetX = config.OffsetY = 0;
                     config.ResetInputSettings();
                     changed = SettingSections.All;
@@ -207,7 +206,7 @@ namespace External_Crosshair_Overlay
             catch (Exception ex)
             {
                 UpdateTargetActions();
-                Status.Text = "자동 탐지 저장 실패  ·  " + ex.GetBaseException().Message;
+                ShowStorageError("자동 탐지 저장 실패", store.FilePath, ex);
             }
         }
 
@@ -219,7 +218,7 @@ namespace External_Crosshair_Overlay
             if (MessageBox.Show(this, config.Game + "의 전용 설정과 미저장 편집을 모두 지우고 기본 설정을 따를까요?\n" + effect,
                 "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             try { RemoveOverride(); }
-            catch (Exception ex) { Status.Text = "삭제 실패  ·  " + ex.GetBaseException().Message; }
+            catch (Exception ex) { ShowStorageError("삭제 실패", store.FilePath, ex); }
         }
 
         void RemoveOverride()
@@ -258,7 +257,11 @@ namespace External_Crosshair_Overlay
                 store.SetBackup(item.IsChecked);
                 Status.Text = item.IsChecked ? "직전 정상 설정 백업 켜짐" : "백업 꺼짐  ·  기존 백업은 유지합니다.";
             }
-            catch (Exception ex) { item.IsChecked = !item.IsChecked; Status.Text = ex.GetBaseException().Message; }
+            catch (Exception ex)
+            {
+                item.IsChecked = !item.IsChecked;
+                ShowStorageError("백업 설정 저장 실패", store.FilePath, ex);
+            }
         }
 
         bool OfferRecovery(ConfigSaver source = null)
@@ -270,7 +273,8 @@ namespace External_Crosshair_Overlay
             try { source.RestoreBackup(); return true; }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.GetBaseException().Message, "복구 실패");
+                MessageBox.Show(this, ConfigSaver.SaveFailureMessage(source.FilePath + ".bak → " + source.FilePath, ex),
+                    "복구 실패", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
         }

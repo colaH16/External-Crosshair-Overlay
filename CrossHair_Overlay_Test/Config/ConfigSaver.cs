@@ -41,6 +41,36 @@ namespace External_Crosshair_Overlay.Config
         public bool IsDocuments { get; }
         public bool HasData => File.Exists(FilePath) || HasBackup;
 
+        // AC-033/034/036. Classify the underlying exception, not localized OS messages.
+        // The path and original diagnostic also cover conflicts specific to this store.
+        public static string SaveFailureMessage(string path, Exception error)
+        {
+            var cause = error.GetBaseException();
+            // Only interpret Win32 codes wrapped as HRESULT_FROM_WIN32.
+            int code = (cause.HResult & 0xffff0000) == 0x80070000 ? cause.HResult & 0xffff : 0;
+            string advice;
+            if (cause is UnsupportedConfigVersionException)
+                advice = "지원하지 않는 설정 버전입니다. 이 형식을 지원하는 앱에서 열어 주세요.";
+            else if (cause is UnauthorizedAccessException || cause is System.Security.SecurityException ||
+                code == 5 || code == 19)
+                advice = "파일의 읽기 전용 상태와 폴더의 쓰기 권한을 확인하세요.";
+            else if (code == 32 || code == 33)
+                advice = "설정 파일을 사용 중입니다. 다른 앱이 파일을 닫은 뒤 다시 시도하세요.";
+            else if (code == 39 || code == 112 || code == 1295)
+                advice = "디스크 여유 공간이나 저장 할당량을 확인한 뒤 다시 시도하세요.";
+            else if (cause is PathTooLongException)
+                advice = "파일 경로가 너무 깁니다. 더 짧은 경로를 사용하세요.";
+            else if (cause is DirectoryNotFoundException || cause is FileNotFoundException || cause is DriveNotFoundException)
+                advice = "설정 경로와 드라이브 연결을 확인한 뒤 다시 시도하세요.";
+            else if (cause is XmlException || cause is FormatException || cause is OverflowException ||
+                cause is InvalidDataException || (error is InvalidOperationException && cause is InvalidOperationException &&
+                error.InnerException != null))
+                advice = "설정 파일 형식을 확인하세요. 복구 전에는 원본과 백업을 따로 보관하세요.";
+            else
+                advice = "오류 내용을 확인한 뒤 다시 시도하세요.";
+            return advice + "\n" + path + "\n" + cause.Message;
+        }
+
         public void CopyTo(ConfigSaver destination)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -298,7 +328,7 @@ namespace External_Crosshair_Overlay.Config
             {
                 try
                 {
-                    if (!mutex.WaitOne(2000)) throw new IOException("설정 파일이 사용 중입니다.");
+                    if (!mutex.WaitOne(2000)) throw new IOException("다른 인스턴스에서 설정을 사용 중입니다. 잠시 후 다시 시도하세요.");
                 }
                 catch (AbandonedMutexException) { } // Ownership was acquired.
                 try { action(); }

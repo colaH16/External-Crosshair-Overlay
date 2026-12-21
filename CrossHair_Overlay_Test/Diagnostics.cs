@@ -71,7 +71,7 @@ namespace External_Crosshair_Overlay
             else
             {
                 Preview.Visibility = Visibility.Visible;
-                Preview.Apply(Editing, picture, true);
+                Preview.Apply(Editing, true);
                 PreviewTitle.Text = editingAlternate ? "미리보기  ·  보조" : "미리보기  ·  기본";
                 TestStatus.Text = target == null ? "입력 시험을 켜고 마우스 버튼을 눌러 보세요." :
                     "연결 중입니다. 게임 없이 시험하려면 연결 해제를 누르세요.";
@@ -82,7 +82,7 @@ namespace External_Crosshair_Overlay
         void ShowTrial(long? start = null, InputState.Entry? delayed = null)
         {
             bool alternate = testing.AlternateActive;
-            Preview.Apply(config.Style(alternate), pictures[alternate ? 1 : 0], true);
+            Preview.Apply(config.Style(alternate), true);
             Preview.Visibility = testing.Visible ? Visibility.Visible : Visibility.Hidden;
             if (delayed.HasValue && start.HasValue) trial.RecordDelayed(delayed.Value, start.Value, Stopwatch.GetTimestamp());
             else if (start.HasValue) trial.Record(Stopwatch.GetTimestamp() - start.Value);

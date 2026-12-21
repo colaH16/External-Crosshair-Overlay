@@ -57,10 +57,11 @@ namespace External_Crosshair_Overlay.Config
         [XmlIgnore] public string EffectiveDotOutlineColor => LinkDotColors ? OutlineColor : DotOutlineColor;
         // AC-011. XML can supply old and new fields in either order. Only missing
         // channels use the legacy value; a stored zero is a real choice.
-        double legacy = 0.85;
+        const double DefaultOpacity = 0.85;
+        double legacy = DefaultOpacity;
         double? lineAlpha, edgeAlpha, dotAlpha, rimAlpha, imageAlpha;
         static double Clamp(double value) =>
-            double.IsNaN(value) ? 0.85 : Math.Max(0, Math.Min(1, value));
+            double.IsNaN(value) ? DefaultOpacity : Math.Max(0, Math.Min(1, value));
 
         [XmlElement("Opacity")]
         public double LegacyOpacity { get => legacy; set => legacy = Clamp(value); }
@@ -69,10 +70,14 @@ namespace External_Crosshair_Overlay.Config
         public double LineOutlineOpacity { get => edgeAlpha ?? legacy; set => edgeAlpha = Clamp(value); }
         public double DotOpacity { get => dotAlpha ?? legacy; set => dotAlpha = Clamp(value); }
         public double DotOutlineOpacity { get => rimAlpha ?? legacy; set => rimAlpha = Clamp(value); }
-        public double ImageOpacity { get => imageAlpha ?? legacy; set => imageAlpha = Clamp(value); }
-
+        // AC-011/035/040. Compatibility data belongs to this preset alone.
+        // Preserve even out-of-range XML values without using them to draw or copy a style.
+        public double ImageOpacity { get => imageAlpha ?? legacy; set => imageAlpha = value; }
         public string Image { get; set; } = "";
         public double ImageScale { get; set; } = 1;
+        internal bool HasImageSettings => !string.IsNullOrEmpty(Image) ||
+            ImageScale != 1 || ImageOpacity != DefaultOpacity;
+
         public SightStyle Copy()
         {
             var copy = new SightStyle();
@@ -108,9 +113,6 @@ namespace External_Crosshair_Overlay.Config
             LineOutlineOpacity = source.LineOutlineOpacity;
             DotOpacity = source.DotOpacity;
             DotOutlineOpacity = source.DotOutlineOpacity;
-            ImageOpacity = source.ImageOpacity;
-            Image = source.Image;
-            ImageScale = source.ImageScale;
         }
 
         public static bool ValidColor(string color) =>
@@ -132,7 +134,6 @@ namespace External_Crosshair_Overlay.Config
             if (!ValidColor(DotOutlineColor)) DotOutlineColor = "#000000";
             OutlineThickness = Math.Max(0, Math.Min(MaxOutline, OutlineThickness));
             DotOutlineThickness = Math.Max(0, Math.Min(MaxOutline, DotOutlineThickness));
-            ImageScale = double.IsNaN(ImageScale) ? 1 : Math.Max(0.01, Math.Min(5, ImageScale));
         }
     }
 
@@ -207,15 +208,38 @@ namespace External_Crosshair_Overlay.Config
         public bool UseAlternate { get; set; }
         public SightStyle Alternate { get; set; }
 
+        // AC-022/040. A reset may keep an Alternate solely to round-trip its image fields.
+        // Older disabled presets have no marker and remain fully initialized.
+        public bool AlternateDormant { get; set; }
+        public bool ShouldSerializeAlternateDormant() => AlternateDormant && Alternate != null;
+        [XmlIgnore] public bool HasAlternateStyle => Alternate != null && !AlternateDormant;
+
+        void SetAlternateStyle(SightStyle source)
+        {
+            if (Alternate == null) Alternate = new SightStyle();
+            Alternate.CopyFrom(source);
+            AlternateDormant = false;
+        }
+
+        public void ResetAllStyles()
+        {
+            var defaults = new SightStyle();
+            CopyFrom(defaults);
+            UseAlternate = false;
+            AlternateDormant = Alternate != null && Alternate.HasImageSettings;
+            if (AlternateDormant) Alternate.CopyFrom(defaults);
+            else Alternate = null;
+        }
+
         // AC-035. The destination owns all mutable data and retains its identity.
         public void ImportSettings(OverlayConfig source, SettingSections sections)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             if ((sections & ~SettingSections.All) != 0) throw new ArgumentOutOfRangeException(nameof(sections));
             if ((sections & SettingSections.Primary) != 0) CopyFrom(source);
-            if ((sections & SettingSections.Alternate) != 0 && source.Alternate != null)
+            if ((sections & SettingSections.Alternate) != 0 && source.HasAlternateStyle)
             {
-                Alternate = source.Alternate.Copy();
+                SetAlternateStyle(source.Alternate);
                 UseAlternate = source.UseAlternate;
             }
             if ((sections & SettingSections.Mouse) != 0)
@@ -247,13 +271,13 @@ namespace External_Crosshair_Overlay.Config
 
         public void EnableAlternate()
         {
-            if (Alternate == null) Alternate = Copy();
+            if (!HasAlternateStyle) SetAlternateStyle(this);
             UseAlternate = true;
         }
 
         public SightStyle Style(bool alternate)
         {
-            return alternate && UseAlternate && Alternate != null ? Alternate : this;
+            return alternate && UseAlternate && HasAlternateStyle ? Alternate : this;
         }
 
         public override void Normalize()

@@ -36,17 +36,34 @@ namespace External_Crosshair_Overlay
         WindowState restoreState = WindowState.Normal;
         bool exitRequested, leaveApproved, overlayHiddenByTray, pauseDetection;
 
-        void LoadStartupPreferences()
+        bool LoadStartupPreferences()
         {
-            if (!OwnProcess) { StartupPanel.IsEnabled = false; return; }
+            if (!OwnProcess) { StartupPanel.IsEnabled = false; return true; }
             try { startup = AppPreferences.Load(PreferencesFile); }
             catch (Exception ex)
             {
                 StartupPanel.IsEnabled = false;
-                StartupStatus.Text = "앱 설정을 읽을 수 없습니다. " + ex.GetBaseException().Message;
+                var location = AppPreferences.RecoveryLocation(DocumentsArgument, () => AskSessionLocation(ex));
+                if (location == null) return false;
+                startup.Location = location.Value;
+                StartupStatus.Text = "앱 설정을 읽을 수 없어 이번 실행에서는 변경할 수 없습니다. 원본은 그대로 둡니다. " +
+                    ex.GetBaseException().Message;
             }
             SyncPreferences();
             RefreshLogin();
+            return true;
+        }
+
+        LocationPreference? AskSessionLocation(Exception ex)
+        {
+            var answer = MessageBox.Show(this,
+                PreferencesFile + "\n" + ex.GetBaseException().Message +
+                "\n\n앱 설정을 읽을 수 없습니다. 원본은 그대로 두며, 이번 실행에만 사용할 설정 위치를 선택하세요." +
+                "\n\n예     ·  실행 파일 옆\n아니요  ·  문서 폴더\n취소   ·  종료",
+                "앱 설정 읽기 실패", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+            if (answer == MessageBoxResult.Yes) return LocationPreference.Portable;
+            if (answer == MessageBoxResult.No) return LocationPreference.Documents;
+            return null;
         }
 
         void SyncPreferences()
@@ -104,7 +121,7 @@ namespace External_Crosshair_Overlay
 
         void StartupChanged(object sender, RoutedEventArgs e)
         {
-            if (!OwnProcess) return;
+            if (!OwnProcess || !StartupPanel.IsEnabled) return;
             try
             {
                 var updated = AppPreferences.Load(PreferencesFile);
@@ -115,7 +132,7 @@ namespace External_Crosshair_Overlay
                 startup = updated;
                 StartupStatus.Text = "시작 및 트레이 설정을 저장했습니다.";
             }
-            catch (Exception ex) { SyncPreferences(); StartupStatus.Text = ex.GetBaseException().Message; }
+            catch (Exception ex) { SyncPreferences(); StartupStatus.Text = ConfigSaver.SaveFailureMessage(PreferencesFile, ex); }
         }
 
         // Call only after OnLoad has succeeded.

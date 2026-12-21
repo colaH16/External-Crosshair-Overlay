@@ -11,7 +11,6 @@ namespace External_Crosshair_Overlay
     {
         SightStyle config;
         OverlayConfig placement;
-        BitmapSource image;
         int centerX, centerY;
         bool preview;
 
@@ -22,13 +21,11 @@ namespace External_Crosshair_Overlay
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
         }
 
-        public void Apply(SightStyle value, BitmapSource picture, bool isPreview = false, OverlayConfig profile = null)
+        public void Apply(SightStyle value, bool isPreview = false, OverlayConfig profile = null)
         {
             config = value;
             placement = profile ?? value as OverlayConfig;
-            image = picture;
             preview = isPreview;
-            Opacity = image == null ? 1.0 : config.ImageOpacity;
             InvalidateVisual();
         }
 
@@ -129,44 +126,35 @@ namespace External_Crosshair_Overlay
             int cx = preview ? w / 2 : centerX + (placement?.OffsetX ?? 0);
             int cy = preview ? h / 2 : centerY + (placement?.OffsetY ?? 0);
             dc.PushTransform(new ScaleTransform(1 / dpi.DpiScaleX, 1 / dpi.DpiScaleY));
-            if (image != null)
+            var parts = CrosshairLayout.Parts(config, w, h, cx, cy).ToArray();
+            var layers = new System.Collections.Generic.List<Layer>(10);
+            var fill = BrushFor(config.Color, config.LineOpacity);
+            if (config.ShowLineOutline && config.OutlineThickness > 0)
             {
-                int iw = Math.Max(1, (int)Math.Round(image.PixelWidth * config.ImageScale));
-                int ih = Math.Max(1, (int)Math.Round(image.PixelHeight * config.ImageScale));
-                dc.DrawImage(image, new Rect(cx - iw / 2, cy - ih / 2, iw, ih));
-            }
-            else
-            {
-                var parts = CrosshairLayout.Parts(config, w, h, cx, cy).ToArray();
-                var layers = new System.Collections.Generic.List<Layer>(10);
-                var fill = BrushFor(config.Color, config.LineOpacity);
-                if (config.ShowLineOutline && config.OutlineThickness > 0)
-                {
-                    var border = BrushFor(config.OutlineColor, config.LineOutlineOpacity);
-                    foreach (var b in parts)
-                        if (!b.IsDot) layers.Add(new Layer(b, border, config.OutlineThickness));
-                }
+                var border = BrushFor(config.OutlineColor, config.LineOutlineOpacity);
                 foreach (var b in parts)
-                {
-                    if (!b.IsDot) { layers.Add(new Layer(b, fill)); continue; }
-                    int edge = config.ShowDotOutline ? config.DotOutlineThickness : 0;
-                    var rim = BrushFor(config.EffectiveDotOutlineColor, config.DotOutlineOpacity);
-                    var dot = BrushFor(config.EffectiveDotColor, config.DotOpacity);
-                    // Integer-aligned squares have full coverage even with AA enabled.
-                    if (config.Shape == DotShape.Square)
-                    {
-                        if (edge > 0) layers.Add(new Layer(b, rim, edge));
-                        layers.Add(new Layer(b, dot));
-                    }
-                    else
-                    {
-                        var tile = new Layer(b, null, edge);
-                        PaintDot(dc, layers.ToArray(), tile.Area, dot.Color, rim.Color, edge);
-                        layers.Add(tile); // exclude this tile from the rectangular spans
-                    }
-                }
-                Paint(dc, layers.ToArray());
+                    if (!b.IsDot) layers.Add(new Layer(b, border, config.OutlineThickness));
             }
+            foreach (var b in parts)
+            {
+                if (!b.IsDot) { layers.Add(new Layer(b, fill)); continue; }
+                int edge = config.ShowDotOutline ? config.DotOutlineThickness : 0;
+                var rim = BrushFor(config.EffectiveDotOutlineColor, config.DotOutlineOpacity);
+                var dot = BrushFor(config.EffectiveDotColor, config.DotOpacity);
+                // Integer-aligned squares have full coverage even with AA enabled.
+                if (config.Shape == DotShape.Square)
+                {
+                    if (edge > 0) layers.Add(new Layer(b, rim, edge));
+                    layers.Add(new Layer(b, dot));
+                }
+                else
+                {
+                    var tile = new Layer(b, null, edge);
+                    PaintDot(dc, layers.ToArray(), tile.Area, dot.Color, rim.Color, edge);
+                    layers.Add(tile); // exclude this tile from the rectangular spans
+                }
+            }
+            Paint(dc, layers.ToArray());
             dc.Pop();
         }
     }

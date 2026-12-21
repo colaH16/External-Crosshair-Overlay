@@ -296,6 +296,119 @@ class Checks
         return false;
     }
 
+    // AC-011/022/035/040. Legacy image values are local to each preset, including
+    // disabled alternates. Only the visible shape is imported, copied or reset.
+    static void CheckLegacyImageSettings(string root)
+    {
+        var store = new ConfigSaver(Path.Combine(root, "legacy-images.exe"), false);
+        const string game = "Target.exe";
+        string xml = "<ArrayOfOverlayConfig><OverlayConfig Game='Target.exe'>" +
+            "<Image>primary.png</Image><ImageScale>7</ImageScale><ImageOpacity>1.25</ImageOpacity>" +
+            "<Opacity>0.5</Opacity><Alternate><Thickness>11</Thickness><Image>alternate.png</Image>" +
+            "<ImageScale>-2</ImageScale><Opacity>0.36</Opacity></Alternate></OverlayConfig></ArrayOfOverlayConfig>";
+        File.WriteAllText(store.FilePath, xml);
+        Func<OverlayConfig, bool> preserved = c => c.Image == "primary.png" && c.ImageScale == 7 &&
+            c.ImageOpacity == 1.25 && c.Alternate != null && c.Alternate.Image == "alternate.png" &&
+            c.Alternate.ImageScale == -2 && c.Alternate.ImageOpacity == .36;
+        var target = store.Load(game, true);
+        Check(!target.UseAlternate && target.HasAlternateStyle && target.LineOpacity == .5 &&
+            preserved(target) && File.ReadAllText(store.FilePath) == xml, "read-only legacy image settings");
+        target.EnableAlternate();
+        Check(target.Alternate.Thickness == 11 && preserved(target), "disabled alternate is already initialized");
+
+        var source = new OverlayConfig { Thickness = 5, Image = "source.png", ImageScale = 3, ImageOpacity = .2,
+            UseAlternate = true, Alternate = new SightStyle { Thickness = 9, Image = "source-alt.png",
+                ImageScale = 4, ImageOpacity = .7 } };
+        target.ImportSettings(source, SettingSections.Primary | SettingSections.Alternate);
+        Check(target.Thickness == 5 && target.Alternate.Thickness == 9 && preserved(target),
+            "shape import retains both destination image settings");
+        target.CopyFrom(new SightStyle());
+        target.Alternate.CopyFrom(new SightStyle());
+        Check(target.Thickness == 2 && target.Alternate.Thickness == 2 && preserved(target),
+            "partial resets preserve image settings");
+        target.OffsetX = 17;
+        target.LeftAction = InputAction.ToggleHide;
+        target.ImportSettings(source, SettingSections.Primary | SettingSections.Alternate);
+        target.ResetAllStyles();
+        store.Save(target);
+        target = store.Load(game, true);
+        Check(!target.UseAlternate && !target.HasAlternateStyle && target.Thickness == 2 &&
+            target.OffsetX == 17 && target.LeftAction == InputAction.ToggleHide && preserved(target) &&
+            target.Alternate.Thickness == 2, "full style reset keeps dormant image settings across reload");
+        source.ImportSettings(target, SettingSections.Alternate);
+        Check(source.UseAlternate && source.Alternate.Thickness == 9,
+            "dormant alternate cannot overwrite an imported shape");
+        target.Thickness = 13;
+        target.EnableAlternate();
+        Check(target.HasAlternateStyle && target.Style(true).Thickness == 13 && preserved(target),
+            "first enable after full reset copies current shape but retains alternate image settings");
+        target.Thickness = 7;
+        store.Save(target);
+        target = store.Load(game, true);
+        Check(target.Alternate.Thickness == 13 && preserved(target) &&
+            !File.ReadAllText(store.FilePath).Contains("AlternateDormant"), "first enable clears dormancy");
+        target.ResetAllStyles();
+        target.ImportSettings(source, SettingSections.Alternate);
+        Check(target.HasAlternateStyle && target.Style(true).Thickness == 9 && preserved(target),
+            "import into dormant alternate preserves destination metadata");
+
+        var clean = new OverlayConfig();
+        clean.ImportSettings(source, SettingSections.Primary | SettingSections.Alternate);
+        Func<SightStyle, bool> empty = s => s.Image == "" && s.ImageScale == 1 && s.ImageOpacity == .85;
+        Check(empty(clean) && empty(clean.Alternate), "import never introduces source image settings");
+        clean.ResetAllStyles();
+        Check(clean.Alternate == null && !clean.AlternateDormant, "no dormant alternate for default metadata");
+        clean.Image = "primary-only.png";
+        clean.EnableAlternate();
+        Check(empty(clean.Alternate), "first alternate never inherits primary image settings");
+        clean.Alternate.ImageOpacity = 0;
+        clean.ResetAllStyles();
+        Check(!clean.HasAlternateStyle && clean.Alternate != null && clean.Alternate.ImageOpacity == 0,
+            "zero image opacity alone warrants preservation");
+    }
+
+    // AC-033/034/036. Simulate OS failures without changing permissions or filling a disk.
+    static void CheckSaveFailures(string root)
+    {
+        var store = new ConfigSaver(Path.Combine(root, "save-errors.exe"), false);
+        Func<Exception, string, bool> explains = (error, expected) =>
+        {
+            string text = ConfigSaver.SaveFailureMessage(store.FilePath, error);
+            return text.Contains(store.FilePath) && text.Contains(expected) &&
+                text.Contains(error.GetBaseException().Message) && !text.Contains("--documents");
+        };
+        const string permission = "\uAD8C\uD55C", busy = "\uC0AC\uC6A9 \uC911", disk = "\uB514\uC2A4\uD06C";
+        Check(explains(new UnauthorizedAccessException("denied"), permission),
+            "access error identifies the settings path and permissions");
+        Check(explains(new IOException("sharing", unchecked((int)0x80070020)), busy) &&
+            explains(new IOException("locked", unchecked((int)0x80070021)), busy),
+            "sharing and lock errors recommend retrying");
+        Check(explains(new IOException("full", unchecked((int)0x80070070)), disk) &&
+            explains(new InvalidOperationException("wrapped", new IOException("full", unchecked((int)0x80070027))), disk),
+            "disk full and wrapped handle disk full have storage guidance");
+        Check(explains(new DirectoryNotFoundException("offline"), "\uACBD\uB85C") &&
+            !ConfigSaver.SaveFailureMessage(store.FilePath, new IOException("other")).Contains(permission),
+            "missing paths and unknown errors do not imply denied access");
+
+        var draft = new OverlayConfig { Game = "Game.exe", Thickness = 17 };
+        Func<string, string, bool> refused = (original, expected) =>
+        {
+            File.WriteAllText(store.FilePath, original);
+            var bytes = File.ReadAllBytes(store.FilePath);
+            try { store.SaveEditor(draft, true); }
+            catch (InvalidOperationException error)
+            {
+                return explains(error, expected) && bytes.SequenceEqual(File.ReadAllBytes(store.FilePath)) &&
+                    draft.Game == "Game.exe" && draft.Thickness == 17 && !store.HasBackup;
+            }
+            return false;
+        };
+        Check(refused("<ArrayOfOverlayConfig schemaVersion='2'/>", "\uBC84\uC804"),
+            "unsupported version reported without replacing the original or draft");
+        Check(refused("<ArrayOfOverlayConfig>", "\uD615\uC2DD"),
+            "malformed XML reported without replacing the original or draft");
+    }
+
     static void ConfigRecovery(string root)
     {
         var s = new ConfigSaver(Path.Combine(root, "recovery-" + Guid.NewGuid().ToString("N"), "t.exe"), false);
@@ -662,6 +775,8 @@ class Checks
         Directory.CreateDirectory(root);
         try
         {
+            CheckLegacyImageSettings(root);
+            CheckSaveFailures(root);
             ConfigRecovery(root);
             CheckLocationAndIdle(root);
             // AC-041/042. No registry, login or real tray access in tests.
@@ -679,6 +794,24 @@ class Checks
             var readPrefs = AppPreferences.Load(prefs);
             Check(readPrefs.IdleSeconds == 120 && readPrefs.Location == LocationPreference.Documents, "idle and location roundtrip");
             Check(readPrefs.StartInTray && !readPrefs.MinimizeToTray && !readPrefs.CloseToTray, "tray options roundtrip");
+            using (File.Open(prefs, FileMode.Open, FileAccess.Read, FileShare.None))
+                Check(ConfigThrows<IOException>(() => AppPreferences.Load(prefs)), "locked preferences do not fall back");
+            File.WriteAllText(prefs, "<broken>");
+            Check(ConfigThrows<InvalidOperationException>(() => AppPreferences.Load(prefs)) &&
+                ConfigThrows<InvalidOperationException>(() => options.Save(prefs)) &&
+                File.ReadAllText(prefs) == "<broken>", "malformed preferences stay intact");
+            File.WriteAllText(prefs, "<AppPreferences/> <!--ok--> <extra/>");
+            bool refusedTrailing = false;
+            try { options.Save(prefs); }
+            catch (System.Xml.XmlException) { refusedTrailing = true; }
+            catch (InvalidOperationException) { refusedTrailing = true; }
+            Check(refusedTrailing && File.ReadAllText(prefs).Contains("<extra/>"), "reject data after preferences");
+            int recoveryPrompts = 0;
+            Check(AppPreferences.RecoveryLocation(true, () => { recoveryPrompts++; return null; }) ==
+                LocationPreference.Documents && recoveryPrompts == 0, "explicit documents bypasses prompt");
+            Check(AppPreferences.RecoveryLocation(false, () => LocationPreference.Portable) == LocationPreference.Portable &&
+                AppPreferences.RecoveryLocation(false, () => LocationPreference.Documents) == LocationPreference.Documents &&
+                AppPreferences.RecoveryLocation(false, () => null) == null, "session location or cancel");
             File.WriteAllText(prefs, "<AppPreferences Version='2'/>");
             Check(ConfigThrows<InvalidDataException>(() => options.Save(prefs)) &&
                 File.ReadAllText(prefs).Contains("Version='2'"), "keep newer preferences");

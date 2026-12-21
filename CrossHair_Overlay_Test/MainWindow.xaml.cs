@@ -11,7 +11,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Interop;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace External_Crosshair_Overlay
@@ -66,8 +65,6 @@ namespace External_Crosshair_Overlay
         OverlayConfig Output => target == null || applied == null || SameGame(applied.Game) ||
             (creating && SameGame(target.Game)) ? config : applied;
         bool EditingOutput => ReferenceEquals(Output, config);
-        readonly BitmapSource[] appliedPictures = new BitmapSource[2];
-        readonly BitmapSource[] pictures = new BitmapSource[2];
         bool editingAlternate;
         bool updatingTargets;
         Dictionary<string, Target> gameRows;
@@ -81,11 +78,6 @@ namespace External_Crosshair_Overlay
         long retryDue;
         Func<IntPtr> activationWindow = GetForegroundWindow;
         SightStyle Editing => config.Style(editingAlternate);
-        BitmapSource picture
-        {
-            get => pictures[editingAlternate ? 1 : 0];
-            set => pictures[editingAlternate ? 1 : 0] = value;
-        }
         RawInput input;
         Target target;
         InputState state = new InputState();
@@ -94,6 +86,7 @@ namespace External_Crosshair_Overlay
 
         string savedSnapshot;
         Func<MessageBoxResult> askBeforeLeaving;
+        Action<string> showSaveError;
 
         public ECO_MainGUI()
         {
@@ -111,6 +104,7 @@ namespace External_Crosshair_Overlay
             askBeforeLeaving = () => MessageBox.Show(this,
                 ProfileName + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
                 "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+            showSaveError = message => MessageBox.Show(this, message, "저장 실패", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -139,7 +133,7 @@ namespace External_Crosshair_Overlay
             if (input != null) return; // Reopening from the tray keeps this session alive.
             try
             {
-                LoadStartupPreferences();
+                if (!LoadStartupPreferences()) { Close(); return; }
                 store = ResolveStore(startup.Location);
                 ShowLocation();
                 input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, WindowChanged, ResyncButtons);
@@ -374,7 +368,7 @@ namespace External_Crosshair_Overlay
             RevertProfile.IsEnabled = !pending;
             ImportButton.IsEnabled = !pending && (!SameGame("Default") || gameRows.Values.Any(row => row.HasProfile));
             var actions = ManageButton.ContextMenu.Items;
-            ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
+            ((MenuItem)actions[1]).IsEnabled = config.HasAlternateStyle;
             Target current;
             bool known = gameRows.TryGetValue(config.Game, out current);
             ((MenuItem)actions[actions.Count - 1]).IsEnabled = !creating && known && current.HasProfile;
@@ -456,7 +450,7 @@ namespace External_Crosshair_Overlay
             {
                 var next = store.LoadImportSource(create ? "Default" : game);
                 if (create) next.Game = game;
-                LoadProfile(next, false, create);
+                LoadProfile(next, create: create);
                 Status.Text = create ? game + " 전용 설정 편집 중  ·  저장하면 생성됩니다." :
                     ProfileName + " 편집 중";
             }
@@ -516,7 +510,7 @@ namespace External_Crosshair_Overlay
             if (loadEditor)
             {
                 // Never let the live editor mutate the fallback snapshot.
-                LoadProfile(ConfigSaver.RestoreSnapshot(baseline), true, false, true);
+                LoadProfile(ConfigSaver.RestoreSnapshot(baseline), reconnect: true);
             }
             else
             {
@@ -573,13 +567,11 @@ namespace External_Crosshair_Overlay
                     ResetInput();
                     SetIdleHidden(false);
                 }
-                appliedPictures[0] = EditingOutput ? null : ReadImage(output.Image, true);
-                appliedPictures[1] = EditingOutput || !output.UseAlternate ? null : ReadImage(output.Alternate?.Image, true);
             }
             UpdateProfileLabels();
         }
 
-        void LoadProfile(OverlayConfig value, bool automatic = false, bool create = false, bool reconnect = false)
+        void LoadProfile(OverlayConfig value, bool create = false, bool reconnect = false)
         {
             loading = true;
             config = value;
@@ -592,11 +584,6 @@ namespace External_Crosshair_Overlay
             EditorChoice.SelectedIndex = 0;
             EditorChoice.IsEnabled = config.UseAlternate;
             LoadMouseRows();
-            pictures[0] = ReadImage(value.Image, automatic);
-            pictures[1] = value.UseAlternate ? ReadImage(value.Alternate?.Image, automatic) : null;
-            if (automatic && ((pictures[0] == null && !string.IsNullOrWhiteSpace(value.Image)) ||
-                (value.UseAlternate && pictures[1] == null && !string.IsNullOrWhiteSpace(value.Alternate?.Image))))
-                status = ProfileName + "  ·  이미지 읽기 실패, 기본 도형을 사용합니다.";
             LoadStyle(value);
             // A discarded invalid edit may survive if both profiles have the same
             // slider value. Same-game attach/detach never reloads the profile.
@@ -624,8 +611,6 @@ namespace External_Crosshair_Overlay
             {
                 if (EnableAlternate.IsChecked == true)
                 {
-                    if (config.Alternate == null) pictures[1] = pictures[0];
-                    else if (pictures[1] == null) pictures[1] = ReadImage(config.Alternate.Image);
                     config.EnableAlternate();
                 }
                 else
@@ -669,8 +654,6 @@ namespace External_Crosshair_Overlay
             EdgeAlpha.Value = value.LineOutlineOpacity * 100;
             DotAlpha.Value = value.DotOpacity * 100;
             RimAlpha.Value = value.DotOutlineOpacity * 100;
-            Alpha.Value = value.ImageOpacity * 100;
-            Scale.Value = value.ImageScale * 100;
             LineBorder.Value = value.OutlineThickness;
             DotBorder.Value = value.DotOutlineThickness;
             LineFill.Value = value.Color;
@@ -732,7 +715,7 @@ namespace External_Crosshair_Overlay
                     if (!EditingOutput && !PendingLength && !HasChanges &&
                         activationWindow() == current && target.Alive)
                     {
-                        LoadProfile(ConfigSaver.RestoreSnapshot(ConfigSaver.Snapshot(applied)), true);
+                        LoadProfile(ConfigSaver.RestoreSnapshot(ConfigSaver.Snapshot(applied)));
                         SelectCurrent();
                     }
                     return;
@@ -896,13 +879,8 @@ namespace External_Crosshair_Overlay
             if (EdgeAlpha.Value != Editing.LineOutlineOpacity * 100) Editing.LineOutlineOpacity = EdgeAlpha.Value / 100;
             if (DotAlpha.Value != Editing.DotOpacity * 100) Editing.DotOpacity = DotAlpha.Value / 100;
             if (RimAlpha.Value != Editing.DotOutlineOpacity * 100) Editing.DotOutlineOpacity = RimAlpha.Value / 100;
-            if (Alpha.Value != Editing.ImageOpacity * 100) Editing.ImageOpacity = Alpha.Value / 100;
-            Editing.ImageScale = Scale.Value / 100;
             Arm.IsEnabled = Editing.Reach == Reach.Fixed;
-            Lines.IsEnabled = picture == null;
-            ImageAlphaPanel.Visibility = ScalePanel.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
-            PictureName.Text = picture == null ? "기본 십자선" : Path.GetFileName(Editing.Image);
-            if (testing == null) Preview.Apply(Editing, picture, true);
+            if (testing == null) Preview.Apply(Editing, true);
             else ShowTrial();
             ApplyOutput();
             UpdateOffsets();
@@ -928,7 +906,7 @@ namespace External_Crosshair_Overlay
                     // if the settings file has become unreadable since creation.
                     var restored = ConfigSaver.RestoreSnapshot(savedSnapshot);
                     if (creating) restored.Game = "Default";
-                    LoadProfile(restored, true);
+                    LoadProfile(restored);
                     SelectCurrent();
                 }
                 else
@@ -963,73 +941,35 @@ namespace External_Crosshair_Overlay
                 Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
                 return false;
             }
+            // AC-036. Prepare both snapshots before committing. A failed write
+            // must not advance the baseline or mark a new draft as saved.
+            string nextSnapshot;
+            OverlayConfig nextApplied = applied;
             try
             {
-                store.SaveEditor(config, creating);
-                savedSnapshot = ConfigSaver.Snapshot(config);
+                nextSnapshot = ConfigSaver.Snapshot(config);
                 if (target != null && EditingOutput)
-                    applied = ConfigSaver.RestoreSnapshot(savedSnapshot);
-                creating = false;
-                Status.Text = "저장 완료  ·  " + ProfileName;
-                Reload(null, null);
-                return true;
+                    nextApplied = ConfigSaver.RestoreSnapshot(nextSnapshot);
+                store.SaveEditor(config, creating);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, store.FilePath + "\n" + ex.GetBaseException().Message +
-                    "\n쓰기 가능한 폴더로 옮기거나 --documents 옵션으로 실행하세요.", "저장 실패");
+                showSaveError(ConfigSaver.SaveFailureMessage(store.FilePath, ex));
                 return false;
             }
-        }
-
-        void ChooseImage(object sender, RoutedEventArgs e)
-        {
-            var dlg = new Microsoft.Win32.OpenFileDialog {
-                Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" };
-            if (dlg.ShowDialog(this) != true) return;
-            var selected = ReadImage(dlg.FileName);
-            if (selected == null) return;
-            picture = selected;
-            Editing.Image = dlg.FileName;
-            Apply();
-        }
-
-        BitmapSource ReadImage(string file, bool quiet = false)
-        {
-            if (string.IsNullOrWhiteSpace(file)) return null;
-            try
-            {
-                using (var stream = File.OpenRead(file))
-                {
-                    var img = new BitmapImage();
-                    img.BeginInit();
-                    img.CacheOption = BitmapCacheOption.OnLoad;
-                    img.StreamSource = stream;
-                    img.EndInit();
-                    img.Freeze();
-                    return img;
-                }
-            }
-            catch (Exception ex)
-            {
-                if (!quiet) MessageBox.Show(this, ex.Message, "이미지 읽기 실패");
-                return null;
-            }
-        }
-
-        void ResetImage(object sender, RoutedEventArgs e)
-        {
-            picture = null;
-            Editing.Image = "";
-            Apply();
+            savedSnapshot = nextSnapshot;
+            applied = nextApplied;
+            creating = false;
+            Status.Text = "저장 완료  ·  " + ProfileName;
+            Reload(null, null);
+            return true;
         }
 
         void ApplyOutput()
         {
             bool alternate = state.AlternateActive;
             var output = Output;
-            var images = EditingOutput ? pictures : appliedPictures;
-            overlay.Sight.Apply(output.Style(alternate), images[alternate ? 1 : 0], false, output);
+            overlay.Sight.Apply(output.Style(alternate), profile: output);
         }
 
         // AC-046. Use a one-shot dispatcher wake-up, independent of window tracking.

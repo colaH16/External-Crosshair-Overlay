@@ -32,6 +32,16 @@ namespace External_Crosshair_Overlay
             if (state.Visible) RecordChange(start);
         }
 
+        // Status is a single trimmed line. Keep the full path and diagnostic
+        // available on hover without leaving a stale error after the text changes.
+        void ShowStorageError(string title, string path, Exception error)
+        {
+            Status.Text = title + "  ·  " + ConfigSaver.SaveFailureMessage(path, error)
+                .Replace("\r", "").Replace("\n", "  ·  ");
+            Status.SetBinding(FrameworkElement.ToolTipProperty,
+                new System.Windows.Data.Binding("Text") { Source = Status });
+        }
+
         void SaveIdle(object sender, RoutedEventArgs e)
         {
             if (!OwnProcess || !StartupPanel.IsEnabled) return;
@@ -50,7 +60,7 @@ namespace External_Crosshair_Overlay
                 UpdateIdle();
                 Status.Text = seconds == 0 ? "유휴 숨김 꺼짐" : seconds + "초 동안 입력이 없으면 숨깁니다.";
             }
-            catch (Exception ex) { Status.Text = ex.GetBaseException().Message; }
+            catch (Exception ex) { ShowStorageError("유휴 설정 저장 실패", PreferencesFile, ex); }
         }
 
         static ConfigSaver ResolveStore(LocationPreference preference)
@@ -74,8 +84,12 @@ namespace External_Crosshair_Overlay
             LocationChoice.SelectedIndex = DocumentsArgument ? (int)LocationPreference.Documents : (int)startup.Location;
             LocationChoice.IsEnabled = ApplyLocation.IsEnabled = StartupPanel.IsEnabled && !DocumentsArgument;
             IdlePanel.IsEnabled = StartupPanel.IsEnabled;
-            LocationHint.Text = DocumentsArgument ? "--documents로 실행 중입니다. 위치를 변경하려면 인자 없이 실행하세요." :
-                "자동 선택은 실행 파일 옆, 문서 폴더 순으로 설정을 찾습니다. 없으면 실행 파일 옆에 저장합니다.";
+            if (!StartupPanel.IsEnabled)
+                LocationHint.Text = (DocumentsArgument ? "--documents로 지정한" : "선택한") +
+                    " 경로를 이번 실행에서만 사용합니다. 위치 선택은 저장되지 않습니다.";
+            else
+                LocationHint.Text = DocumentsArgument ? "--documents로 실행 중입니다. 위치를 변경하려면 인자 없이 실행하세요." :
+                    "자동 선택은 실행 파일 옆, 문서 폴더 순으로 설정을 찾습니다. 없으면 실행 파일 옆에 저장합니다.";
         }
 
         void OpenFolder(object sender, RoutedEventArgs e)
@@ -94,10 +108,12 @@ namespace External_Crosshair_Overlay
         {
             if (!OwnProcess || profileDialog || !LocationChoice.IsEnabled || LocationChoice.SelectedIndex < 0) return;
             profileDialog = true;
+            var preference = (LocationPreference)LocationChoice.SelectedIndex;
+            string operationPath = preference == LocationPreference.Documents ? "문서 폴더" : "실행 파일 폴더";
             try
             {
-                var preference = (LocationPreference)LocationChoice.SelectedIndex;
                 var destination = ResolveStore(preference);
+                operationPath = destination.FilePath;
                 OverlayConfig next = null;
                 if (destination.IsDocuments != store.IsDocuments)
                 {
@@ -119,7 +135,12 @@ namespace External_Crosshair_Overlay
                         var answer = MessageBox.Show(this, path + "현재 설정을 복사할까요? ‘아니요’를 누르면 새 설정으로 시작합니다.",
                             "설정 위치 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
                         if (answer == MessageBoxResult.Cancel) return;
-                        if (answer == MessageBoxResult.Yes) store.CopyTo(destination);
+                        if (answer == MessageBoxResult.Yes)
+                        {
+                            operationPath = store.FilePath + " → " + destination.FilePath;
+                            store.CopyTo(destination);
+                            operationPath = destination.FilePath;
+                        }
                     }
                     else if (MessageBox.Show(this, path + "새 설정으로 시작할까요?", "설정 위치 변경",
                         MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
@@ -131,12 +152,14 @@ namespace External_Crosshair_Overlay
                         next = destination.Load("Default");
                     }
                 }
+                operationPath = PreferencesFile;
                 var updated = AppPreferences.Load(PreferencesFile);
                 updated.Location = preference;
                 updated.Save(PreferencesFile);
                 startup = updated;
                 if (next != null)
                 {
+                    operationPath = destination.FilePath;
                     store = destination;
                     target = null;
                     observedWindow = IntPtr.Zero;
@@ -145,7 +168,7 @@ namespace External_Crosshair_Overlay
                 }
                 Status.Text = "설정 위치를 저장했습니다.";
             }
-            catch (Exception ex) { Status.Text = "위치 변경 실패  ·  " + ex.GetBaseException().Message; }
+            catch (Exception ex) { ShowStorageError("위치 변경 실패", operationPath, ex); }
             finally { profileDialog = false; ShowLocation(); }
         }
     }

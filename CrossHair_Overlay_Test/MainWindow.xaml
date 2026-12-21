@@ -148,7 +148,7 @@
                     </ComboBox>
                 </DockPanel>
                 <Border Style="{StaticResource Card}">
-                    <StackPanel x:Name="Lines">
+                    <StackPanel>
                         <DockPanel Margin="0,0,0,10">
                             <TextBlock Text="선 길이" Width="100"/>
                             <ComboBox x:Name="Mode" SelectionChanged="Changed">
@@ -262,26 +262,6 @@
                             <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
                                        Text="{Binding ElementName=RimAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
                             <Slider x:Name="RimAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="점 외곽 농도"/>
-                        </DockPanel>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <DockPanel x:Name="ImageAlphaPanel" Visibility="Collapsed">
-                            <TextBlock Width="100" Text="이미지 농도"/>
-                            <TextBlock DockPanel.Dock="Right" Width="68" TextAlignment="Right" Text="{Binding ElementName=Alpha,Path=Value,StringFormat={}{0:0}%}"/>
-                            <Slider x:Name="Alpha" Maximum="100"/>
-                        </DockPanel>
-                        <DockPanel Margin="0,10,0,0">
-                            <TextBlock Width="100" Text="이미지"/>
-                            <Button DockPanel.Dock="Right" Content="기본 십자선" Click="ResetImage"/>
-                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="ChooseImage"/>
-                            <TextBlock x:Name="PictureName" TextTrimming="CharacterEllipsis"/>
-                        </DockPanel>
-                        <DockPanel x:Name="ScalePanel" Margin="0,8,0,0" Visibility="Collapsed">
-                            <TextBlock Width="100" Text="이미지 배율"/>
-                            <TextBlock DockPanel.Dock="Right" Width="68" TextAlignment="Right" Text="{Binding ElementName=Scale,Path=Value,StringFormat={}{0:0}%}"/>
-                            <Slider x:Name="Scale" Minimum="1" Maximum="500"/>
                         </DockPanel>
                     </StackPanel>
                 </Border>

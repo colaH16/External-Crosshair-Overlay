@@ -27,7 +27,7 @@ class WindowsSmoke
     static int[] Draw(OverlayConfig config)
     {
         var sample = new Reticle();
-        sample.Apply(config, null, true);
+        sample.Apply(config, true);
         var size = new Size(3440, 1440);
         sample.Measure(size);
         sample.Arrange(new Rect(size));
@@ -97,7 +97,7 @@ class WindowsSmoke
     static void StationaryReticle()
     {
         var sight = new Reticle();
-        sight.Apply(new OverlayConfig(), null);
+        sight.Apply(new OverlayConfig());
         sight.Center(120, 80);
         sight.Measure(new Size(240, 160));
         sight.Arrange(new Rect(0, 0, 240, 160));
@@ -228,7 +228,7 @@ class WindowsSmoke
             var normal = handles((System.Collections.IEnumerable)production.Invoke(main, null));
             if (normal.Contains(a) || normal.Contains(b)) throw new Exception("Included own windows");
             var sight = (Reticle)overlay.FindName("Sight");
-            sight.Apply(new OverlayConfig(), null);
+            sight.Apply(new OverlayConfig());
             overlay.Track(a, Reach.Game);
             if (!overlay.IsVisible) throw new Exception("Tracking first sibling");
             // AC-006/007. Simulate a window manager move behind the tracker's back.
@@ -311,6 +311,7 @@ class WindowsSmoke
         {
             var store = new ConfigSaver(Path.Combine(root, "test.exe"), false);
             store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7, LinkDotColors = true,
+                Image = "missing-legacy-image.png", ImageScale = 2.5, ImageOpacity = 0,
                 DotColor = "#00ABCD", DotOutlineColor = "#765432" });
             store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9, Reach = Reach.Fixed });
             store.SetDetection("Offline.exe", true);
@@ -404,10 +405,30 @@ class WindowsSmoke
             if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 3)
                 throw new Exception("Failed validation must prevent transition");
             line.Value = color;
+            var report = main.GetType().GetField("showSaveError", fields);
+            var originalReport = report.GetValue(main);
+            string failure = null;
+            report.SetValue(main, new Action<string>(message => failure = message));
+            string originalFile = File.ReadAllText(store.FilePath);
+            try
+            {
+                using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Click(main, "SaveProfile");
+            }
+            finally { report.SetValue(main, originalReport); }
+            if (failure == null || !failure.Contains(store.FilePath) || !failure.Contains("\uC0AC\uC6A9 \uC911") ||
+                !dirty() || weight.Value != 13 || list.SelectedIndex != 1 || originalFile != File.ReadAllText(store.FilePath))
+                throw new Exception("Locked file must retain the draft and identify the file in use");
+            Console.WriteLine("PASS locked file error, original and draft");
             list.SelectedIndex = 2;
             if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
                 store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
                 throw new Exception("Save must use the old key and then change profile");
+            var legacy = store.Load("Offline.exe");
+            if (legacy.Image != "missing-legacy-image.png" || legacy.ImageScale != 2.5 || legacy.ImageOpacity != 0 ||
+                main.FindName("PictureName") != null || main.FindName("Scale") != null || main.FindName("Alpha") != null)
+                throw new Exception("Legacy image controls or data loss");
+            Console.WriteLine("PASS legacy image settings survive a shape-only edit");
             weight.Value = 6;
             answer = MessageBoxResult.Cancel;
             main.Close();
@@ -1133,7 +1154,7 @@ class WindowsSmoke
         var overlay = new OverlayCrosshair();
         var sight = (Reticle)overlay.FindName("Sight");
         var config = new OverlayConfig { LegacyOpacity = 1 };
-        sight.Apply(config, null);
+        sight.Apply(config);
         overlay.Track(new WindowInteropHelper(main).Handle, Reach.Monitor);
         Idle();
         if (!overlay.IsVisible || sight.ActualWidth < 100) throw new Exception("Missing overlay");
