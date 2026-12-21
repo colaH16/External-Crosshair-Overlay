@@ -61,7 +61,9 @@ namespace External_Crosshair_Overlay
 
         void CaptureKey(object sender, KeyEventArgs e)
         {
-            var k = e.Key == Key.System ? e.SystemKey : e.Key;
+            var k = e.Key == Key.System ? e.SystemKey :
+                e.Key == Key.ImeProcessed ? e.ImeProcessedKey :
+                e.Key == Key.DeadCharProcessed ? e.DeadCharProcessedKey : e.Key;
             if (k == Key.Tab || k == Key.Escape || (Keyboard.Modifiers & ModifierKeys.Windows) != 0) return;
             e.Handled = true;
             int vk = KeyInterop.VirtualKeyFromKey(k);
