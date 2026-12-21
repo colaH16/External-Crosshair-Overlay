@@ -9,6 +9,8 @@ namespace External_Crosshair_Overlay.Config
     public sealed class AppPreferences
     {
         [XmlAttribute] public int Version { get; set; } = 1;
+        public LocationPreference Location { get; set; }
+        public int IdleSeconds { get; set; }
         public bool StartInTray { get; set; }
         public bool MinimizeToTray { get; set; } = true;
         public bool CloseToTray { get; set; }
@@ -23,6 +25,7 @@ namespace External_Crosshair_Overlay.Config
                 var value = (AppPreferences)new XmlSerializer(typeof(AppPreferences)).Deserialize(reader);
                 if (value == null || value.Version != 1)
                     throw new InvalidDataException("지원하지 않는 앱 설정 형식입니다.");
+                value.IdleSeconds = Math.Max(0, Math.Min(86400, value.IdleSeconds));
                 return value;
             }
         }

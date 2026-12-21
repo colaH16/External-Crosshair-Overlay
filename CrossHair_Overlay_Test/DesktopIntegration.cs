@@ -51,6 +51,8 @@ namespace External_Crosshair_Overlay
             StartTrayCheck.IsChecked = startup.StartInTray;
             MinTrayCheck.IsChecked = startup.MinimizeToTray;
             CloseTrayCheck.IsChecked = startup.CloseToTray;
+            IdleSeconds.Text = startup.IdleSeconds.ToString();
+            LocationChoice.SelectedIndex = (int)startup.Location;
         }
 
         void RefreshLogin()

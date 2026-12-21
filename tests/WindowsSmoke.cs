@@ -138,6 +138,8 @@ class WindowsSmoke
             store.Save(new OverlayConfig { Game = "Offline.exe", Thickness = 7, LinkDotColors = true,
                 DotColor = "#00ABCD", DotOutlineColor = "#765432" });
             store.Save(new OverlayConfig { Game = "Other.exe", Thickness = 9, Reach = Reach.Fixed });
+            store.SetDetection("Offline.exe", true);
+            store.SetDetection("Other.exe", true);
             main.GetType().GetField("store", fields).SetValue(main, store);
             var prompt = main.GetType().GetField("askBeforeLeaving", fields);
             var answer = MessageBoxResult.No;

@@ -149,7 +149,10 @@ class Checks
             };
             saver.Save(fallback);
             saver.Save(source);
+            Check(!saver.Games().Single().Enabled, "saving a new game does not enable detection");
+            saver.SetDetection(source.Game, true);
             saver.Save(target);
+            saver.SetDetection(target.Game, true);
             var fallbackBefore = xml(saver.Load("Default", true));
             var sourceBefore = xml(saver.Load("Source.exe", true));
 
@@ -379,6 +382,40 @@ class Checks
             && b.Press(0xBD, 0) == InputAction.None, "modifier change does not rearm");
     }
 
+    // AC-026, AC-034. Only temporary directories, no user profile or desktop state.
+    static void CheckLocationAndIdle(string root)
+    {
+        Check(!IdleTime.HideAfter(0, 100000) && !IdleTime.HideAfter(10, 9999)
+            && IdleTime.HideAfter(10, 10000) && !IdleTime.HideAfter(10, 0), "idle boundary and return");
+        Check(IdleTime.Elapsed(5u, uint.MaxValue - 4u) == 10u &&
+            IdleTime.Elapsed(100u, 101u) == 0u, "idle tick wrap and future");
+        Check(ConfigLocation.UseDocuments(true, LocationPreference.Portable, () => true, () => false),
+            "explicit documents first");
+        Check(!ConfigLocation.UseDocuments(false, LocationPreference.Portable, () => false, () => true)
+            && ConfigLocation.UseDocuments(false, LocationPreference.Documents, () => true, () => false),
+            "explicit selection retained");
+        Check(!ConfigLocation.UseDocuments(false, LocationPreference.Auto, () => true, () => true)
+            && ConfigLocation.UseDocuments(false, LocationPreference.Auto, () => false, () => true)
+            && !ConfigLocation.UseDocuments(false, LocationPreference.Auto, () => false, () => false),
+            "auto chooses portable then documents then new portable");
+        var src = new ConfigSaver(Path.Combine(root, "source", "x.exe"), false);
+        var dst = new ConfigSaver(Path.Combine(root, "destination", "x.exe"), false);
+        src.Save(new OverlayConfig { Game = "Copy.exe", Thickness = 9 });
+        var original = File.ReadAllBytes(src.FilePath);
+        src.CopyTo(dst);
+        Check(original.SequenceEqual(File.ReadAllBytes(src.FilePath)) &&
+            original.SequenceEqual(File.ReadAllBytes(dst.FilePath)), "configuration copied once");
+        Check(ConfigThrows<IOException>(() => src.CopyTo(dst)) &&
+            original.SequenceEqual(File.ReadAllBytes(dst.FilePath)), "no overwrite");
+        var empty = new ConfigSaver(Path.Combine(root, "empty.exe"), false);
+        File.WriteAllText(src.FilePath, "broken");
+        Check(ConfigThrows<InvalidOperationException>(() => src.CopyTo(empty))
+            && !empty.HasData, "reject broken copy");
+        File.WriteAllText(empty.FilePath + ".bak", "previous");
+        Check(ConfigThrows<IOException>(() => dst.CopyTo(empty))
+            && !File.Exists(empty.FilePath), "protect orphaned backup");
+    }
+
     static void Main()
     {
         CheckShortcuts();
@@ -536,15 +573,20 @@ class Checks
         try
         {
             ConfigRecovery(root);
+            CheckLocationAndIdle(root);
             // AC-041/042. No registry, login or real tray access in tests.
             string prefs = Path.Combine(root, "options.xml");
             var options = AppPreferences.Load(prefs);
             Check(!options.StartInTray && options.MinimizeToTray && !options.CloseToTray &&
                 !File.Exists(prefs), "tray defaults with no startup writes");
+            Check(options.IdleSeconds == 0 && options.Location == LocationPreference.Auto, "idle and location defaults");
+            options.IdleSeconds = 120;
+            options.Location = LocationPreference.Documents;
             options.StartInTray = options.CloseToTray = true;
             options.MinimizeToTray = false;
             options.Save(prefs);
             var readPrefs = AppPreferences.Load(prefs);
+            Check(readPrefs.IdleSeconds == 120 && readPrefs.Location == LocationPreference.Documents, "idle and location roundtrip");
             Check(readPrefs.StartInTray && !readPrefs.MinimizeToTray && readPrefs.CloseToTray, "tray options roundtrip");
             File.WriteAllText(prefs, "<AppPreferences Version='2'/>");
             Check(ConfigThrows<InvalidDataException>(() => options.Save(prefs)) &&

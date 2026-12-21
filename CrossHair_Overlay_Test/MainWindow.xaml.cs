@@ -126,8 +126,8 @@ namespace External_Crosshair_Overlay
             try
             {
                 LoadStartupPreferences();
-                store = new ConfigSaver(System.Windows.Forms.Application.ExecutablePath,
-                    Environment.GetCommandLineArgs().Contains("--documents", StringComparer.OrdinalIgnoreCase));
+                store = ResolveStore(startup.Location);
+                ShowLocation();
                 input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, WindowChanged, ResyncButtons);
             }
             catch (Exception ex)
@@ -136,8 +136,6 @@ namespace External_Crosshair_Overlay
                 Close();
                 return;
             }
-            PathText.Text = store.FilePath;
-            PathText.ToolTip = store.FilePath;
             OverlayConfig initial;
             try
             {
@@ -162,6 +160,7 @@ namespace External_Crosshair_Overlay
             Reload(null, null);
             tracker.Tick += (s, args) =>
             {
+                UpdateIdle();
                 Track();
                 ObserveWindow(activationWindow());
             };
@@ -432,6 +431,7 @@ namespace External_Crosshair_Overlay
 
         void SetConnection()
         {
+            idleHidden = false;
             focused = target != null && GetForegroundWindow() == target.Handle;
             state = new InputState(config);
             bindings = new ShortcutBindings(config.Shortcuts);
@@ -900,6 +900,7 @@ namespace External_Crosshair_Overlay
 
         void Buttons(int flags, long start)
         {
+            if (idleHidden) WakeFromIdle();
             if (config == null) return;
             if (target == null)
             {
@@ -930,13 +931,14 @@ namespace External_Crosshair_Overlay
 
         void UpdateVisibility()
         {
-            bool visible = !overlayHiddenByTray && state.Visible && (focused || !config.HideWhenUnfocused);
+            bool visible = !idleHidden && !overlayHiddenByTray && state.Visible && (focused || !config.HideWhenUnfocused);
             overlay.Sight.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
             overlay.Adjust.Visibility = adjusting && visible ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void OnKey(int key, bool down, long start)
         {
+            if (idleHidden) WakeFromIdle();
             if (!down) { bindings.Release(key); return; }
             if (target == null) return;
             ForegroundChanged(GetForegroundWindow());

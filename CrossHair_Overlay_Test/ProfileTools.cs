@@ -9,6 +9,11 @@ namespace External_Crosshair_Overlay
     public partial class ImportSettings : Window
     {
         readonly ConfigSaver store;
+        sealed class SourceChoice
+        {
+            public string Game { get; set; }
+            public string Title => Game == "Default" ? "기본 설정" : Game;
+        }
         public OverlayConfig SourceProfile { get; private set; }
         public SettingSections Sections { get; private set; }
 
@@ -19,15 +24,14 @@ namespace External_Crosshair_Overlay
             Destination.Text = (destination == "Default" ? "기본 설정" : destination) + "에 적용";
             Sources.ItemsSource = new[] { "Default" }.Concat(store.SavedGames())
                 .Where(game => !string.Equals(game, destination, StringComparison.OrdinalIgnoreCase))
-                .Select(game => new { Game = game, Title = game == "Default" ? "기본 설정" : game }).ToArray();
-            Sources.SelectedValuePath = "Game";
+                .Select(game => new SourceChoice { Game = game }).ToArray();
             if (Sources.Items.Count > 0) Sources.SelectedIndex = 0;
             else { Hint.Text = "가져올 저장된 게임이 없습니다."; Accept.IsEnabled = false; }
         }
 
         void ChooseSource(object sender, SelectionChangedEventArgs e)
         {
-            string game = Sources.SelectedValue as string;
+            string game = (Sources.SelectedItem as SourceChoice)?.Game;
             SourceProfile = null;
             Accept.IsEnabled = false;
             Alternate.IsChecked = false;
@@ -229,12 +233,13 @@ namespace External_Crosshair_Overlay
             catch (Exception ex) { item.IsChecked = !item.IsChecked; Status.Text = ex.GetBaseException().Message; }
         }
 
-        bool OfferRecovery()
+        bool OfferRecovery(ConfigSaver source = null)
         {
+            source = source ?? store;
             if (MessageBox.Show(this, "직전 정상 설정으로 복구할까요? 손상된 파일은 별도로 보존합니다.\n" +
-                store.FilePath + ".bak", "설정 복구", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                source.FilePath + ".bak", "설정 복구", MessageBoxButton.YesNo, MessageBoxImage.Question,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return false;
-            try { store.RestoreBackup(); return true; }
+            try { source.RestoreBackup(); return true; }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.GetBaseException().Message, "복구 실패");

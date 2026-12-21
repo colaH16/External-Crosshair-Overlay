@@ -38,6 +38,24 @@ namespace External_Crosshair_Overlay.Config
         static readonly XmlSerializer SnapshotSerializer = new XmlSerializer(typeof(OverlayConfig));
 
         public string FilePath { get; }
+        public bool IsDocuments { get; }
+        public bool HasData => File.Exists(FilePath) || HasBackup;
+
+        public void CopyTo(ConfigSaver destination)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            Locked(() =>
+            {
+                // A lone .bak also counts as occupied. A zero-length .conf does too.
+                if (destination.HasData || Directory.Exists(destination.FilePath))
+                    throw new IOException("대상 위치에 이미 설정 파일이나 백업이 있습니다.");
+                byte[] content;
+                using (var source = Open(FilePath)) // throws if the source is missing
+                    content = ReadBytes(source);
+                // Parses before creating anything; File.Move will not overwrite.
+                destination.Commit(null, content, null);
+            });
+        }
         public bool BackupEnabled => Read().Backup;
         public void SetBackup(bool enabled) => Update(doc => { doc.Backup = enabled; return true; });
         public bool HasBackup => File.Exists(BackupPath);
@@ -45,6 +63,7 @@ namespace External_Crosshair_Overlay.Config
 
         public ConfigSaver(string executable, bool documents)
         {
+            IsDocuments = documents;
             FilePath = Path.ChangeExtension(executable, ".conf");
             if (documents)
             {
@@ -117,7 +136,11 @@ namespace External_Crosshair_Overlay.Config
             Update(doc =>
             {
                 var profiles = doc.Profiles;
-                profiles.RemoveAll(x => Same(x?.Game, config.Game));
+                // Existing profiles without a rule predate the checkbox and retain
+                // automatic detection. First save must not turn an unchecked box on.
+                bool existing = profiles.RemoveAll(x => Same(x?.Game, config.Game)) != 0;
+                if (!existing && IsGame(config.Game) && !doc.Detection.Any(x => Same(x?.Game, config.Game)))
+                    doc.Detection.Add(new Detection { Game = config.Game, Enabled = false });
                 profiles.Add(config);
                 return true;
             });

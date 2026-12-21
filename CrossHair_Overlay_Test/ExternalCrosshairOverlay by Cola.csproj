@@ -142,6 +142,8 @@
     <Compile Include="InputEditor.cs" />
     <Compile Include="ProfileTools.cs" />
     <Compile Include="Config\AppPreferences.cs" />
+    <Compile Include="Config\LocationPolicy.cs" />
+    <Compile Include="LocationSettings.cs" />
     <Compile Include="DesktopIntegration.cs" />
     <Compile Include="Config\ShortcutBindings.cs" />
     <Compile Include="ShortcutEditor.cs" />
