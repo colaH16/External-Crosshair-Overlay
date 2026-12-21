@@ -18,6 +18,22 @@ namespace External_Crosshair_Overlay
         readonly TextBox[] delayFields = new TextBox[5];
 
         readonly int[] originalDelay = new int[5];
+        readonly bool[] invalidDelay = new bool[5];
+
+        bool InvalidDelay => Array.IndexOf(invalidDelay, true) >= 0;
+
+        bool CheckDelays()
+        {
+            int index = Array.IndexOf(invalidDelay, true);
+            if (index < 0) return true;
+            ReportDelayError(index);
+            return false;
+        }
+
+        void ReportDelayError(int index)
+        {
+            Status.Text = $"입력 탭 · {MouseNames[index]} 지연 오류 · 적용 {config.DelayMs(index)} ms · 0~{OverlayConfig.MaxDelayMs} ms 정수만 허용";
+        }
 
         void ShowDelay(int index)
         {
@@ -25,9 +41,11 @@ namespace External_Crosshair_Overlay
             var action = config.MouseAction(index);
             ((StackPanel)field.Parent).Visibility = config.UseAlternate && InputState.NeedsAlternate(action)
                 ? Visibility.Visible : Visibility.Collapsed;
+            if (invalidDelay[index]) return;
             originalDelay[index] = config.DelayMs(index);
             field.Text = originalDelay[index].ToString();
             field.Foreground = System.Windows.Media.Brushes.Black;
+            field.ClearValue(Control.BorderBrushProperty);
         }
 
         void EditDelay(object sender, TextChangedEventArgs e)
@@ -38,21 +56,22 @@ namespace External_Crosshair_Overlay
             int value;
             bool valid = int.TryParse(field.Text, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out value) && value <= OverlayConfig.MaxDelayMs;
+            invalidDelay[index] = !valid;
             field.Foreground = valid ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.Firebrick;
             if (!valid)
             {
-                // Discard the entire invalid edit, including any valid numeric prefix.
+                // Keep the draft out of the live setting, including any valid numeric prefix.
                 config.AlternateDelayMs[index] = originalDelay[index];
-                Status.Text = $"0~1000 사이 정수만 적용됩니다. 이전 값 {originalDelay[index]} ms를 유지합니다.";
+                field.BorderBrush = System.Windows.Media.Brushes.Firebrick;
+                ReportDelayError(index);
                 return;
             }
-            if (value == config.DelayMs(index))
-            {
-                if (field.IsKeyboardFocused) Status.Text = $"보조 진입 지연 {value} ms";
-                return;
-            }
+            field.ClearValue(Control.BorderBrushProperty);
+            bool changed = value != config.DelayMs(index);
             config.AlternateDelayMs[index] = value;
-            Status.Text = "보조 진입 지연 변경  ·  다음 누름부터 적용됩니다.";
+            if (!CheckDelays()) return;
+            if (changed) Status.Text = "보조 진입 지연 변경  ·  다음 누름부터 적용됩니다.";
+            else if (field.IsKeyboardFocused) Status.Text = $"보조 진입 지연 {value} ms";
         }
 
         void CreateMouseRows()
@@ -68,11 +87,16 @@ namespace External_Crosshair_Overlay
                 var delay = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0) };
                 DockPanel.SetDock(delay, Dock.Right);
                 delay.Children.Add(new TextBlock { Text = "진입 지연" });
-                var field = new TextBox { Tag = i, Width = 52, MaxLength = 4, Padding = new Thickness(3),
+                var field = new TextBox { Tag = i, Width = 52, Padding = new Thickness(3),
                     VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right,
                     Margin = new Thickness(6, 0, 4, 0), ToolTip = "0~1000 ms · 0은 즉시 전환" };
                 System.Windows.Automation.AutomationProperties.SetName(field, MouseNames[i] + " 보조 진입 지연 (ms)");
-                field.GotKeyboardFocus += (s, e) => originalDelay[(int)field.Tag] = config.DelayMs((int)field.Tag);
+                field.GotKeyboardFocus += (s, e) =>
+                {
+                    int index = (int)field.Tag;
+                    if (invalidDelay[index]) ReportDelayError(index);
+                    else originalDelay[index] = config.DelayMs(index);
+                };
                 field.TextChanged += EditDelay;
                 field.LostKeyboardFocus += (s, e) => ShowDelay((int)field.Tag);
                 delayFields[i] = field;
@@ -86,6 +110,7 @@ namespace External_Crosshair_Overlay
 
         void LoadMouseRows()
         {
+            Array.Clear(invalidDelay, 0, invalidDelay.Length);
             MouseTip.Text = config.UseAlternate
                 ? "보조 진입만 0~1000 ms 늦출 수 있습니다. 대기 중 홀드를 놓거나 전환을 다시 누르면 취소됩니다. 복귀와 숨김은 즉시 적용됩니다."
                 : "모양 탭에서 보조 프리셋을 켜면 보조 사용과 전환을 지정할 수 있습니다.";
@@ -105,9 +130,18 @@ namespace External_Crosshair_Overlay
             var box = (ComboBox)sender;
             if (loading || box.SelectedIndex < 0) return;
             int index = (int)box.Tag;
+            var action = (InputAction)box.SelectedIndex;
+            if (invalidDelay[index] && !InputState.NeedsAlternate(action))
+            {
+                loading = true;
+                box.SelectedIndex = (int)config.MouseAction(index);
+                loading = false;
+                ReportDelayError(index);
+                return;
+            }
             if (EditingOutput) state.CancelEntry(index);
             testing?.CancelEntry(index);
-            config.SetMouseAction(index, (InputAction)box.SelectedIndex);
+            config.SetMouseAction(index, action);
             ShowDelay(index);
             ScheduleEntry();
             Apply();

@@ -202,7 +202,7 @@ namespace External_Crosshair_Overlay
             overlay.Close();
         }
 
-        bool HasChanges => creating || !ColorsValid || savedSnapshot != ConfigSaver.Snapshot(config);
+        bool HasChanges => creating || InvalidDelay || !ColorsValid || savedSnapshot != ConfigSaver.Snapshot(config);
 
         // AC-039. Alt+Tab can leave the text in the editor before LostFocus
         // updates the slider. Do not commit or discard it on activation.
@@ -598,13 +598,13 @@ namespace External_Crosshair_Overlay
         {
             if (loading) return;
             loading = true;
-            if (!ColorsValid || PendingLength)
+            if (!ColorsValid || PendingLength || (sender == EnableAlternate && InvalidDelay))
             {
                 // Do not carry an unfinished length into the other preset.
                 EditorChoice.SelectedIndex = editingAlternate ? 1 : 0;
                 EnableAlternate.IsChecked = config.UseAlternate;
                 loading = false;
-                Status.Text = "색상과 선 길이를 확인하고 Tab을 눌러 입력을 마쳐 주세요.";
+                if (CheckDelays()) Status.Text = "색상과 선 길이를 확인하고 Tab을 눌러 입력을 마쳐 주세요.";
                 return;
             }
             if (sender == EnableAlternate)
@@ -886,6 +886,7 @@ namespace External_Crosshair_Overlay
             UpdateOffsets();
             UpdateVisibility();
             Track();
+            if (!CheckDelays()) return;
             Status.Text = ColorsValid ? "변경된 설정  ·  저장하면 다음 실행에도 적용됩니다."
                 : "색상을 #RRGGBB 형식으로 입력하세요.";
         }
@@ -909,11 +910,6 @@ namespace External_Crosshair_Overlay
                     LoadProfile(restored);
                     SelectCurrent();
                 }
-                else
-                {
-                    // A rejected delay may still be displayed even when the model is clean.
-                    for (int i = 0; i < delayFields.Length; i++) ShowDelay(i);
-                }
                 Status.Text = ProfileName + "  ·  마지막 저장 또는 불러오기 상태로 돌아왔습니다.";
                 return true;
             }
@@ -931,6 +927,7 @@ namespace External_Crosshair_Overlay
 
         bool TrySave()
         {
+            if (!CheckDelays()) return false;
             if (PendingLength)
             {
                 ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();

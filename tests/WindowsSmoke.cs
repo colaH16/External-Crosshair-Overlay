@@ -812,6 +812,86 @@ class WindowsSmoke
             activate(live);
             Console.WriteLine("PASS editor changes preserve active hide and alternate toggles");
 
+            // AC-036/039/046. An invalid ADS edit alone must pin the editor even
+            // though its effective value is identical to the saved snapshot.
+            var beforeAds = store.Load("Other.exe", true);
+            var adsSetup = store.Load("Other.exe", true);
+            adsSetup.RightAction = InputAction.HoldAlternate;
+            adsSetup.AlternateDelayMs[1] = 200;
+            store.Save(adsSetup);
+            activate(foreign);
+            var ads = ((TextBox[])main.GetType().GetField("delayFields", fields).GetValue(main))[1];
+            Func<InputState> currentInput = () => (InputState)main.GetType().GetField("state", fields).GetValue(main);
+            var adsBytes = File.ReadAllBytes(store.FilePath);
+            Func<bool> adsUnchanged = () => System.Linq.Enumerable.SequenceEqual(adsBytes, File.ReadAllBytes(store.FilePath));
+            if (dirty() || ads.Text != "200" || output().DelayMs(1) != 200)
+                throw new Exception("Missing saved ADS delay");
+            ads.Text = "150";
+            ads.Text = "1500";
+            ads.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, Environment.TickCount, ads, weight)
+                { RoutedEvent = System.Windows.Input.Keyboard.LostKeyboardFocusEvent });
+            if (!dirty() || ads.Text != "1500" || edit().DelayMs(1) != 200)
+                throw new Exception("Focus loss erased invalid ADS text or applied a numeric prefix");
+            currentInput().Toggle();
+            currentInput().ToggleAlternate();
+            activate(live);
+            if (attached.GetValue(main) != live || output().Game != "Default" || output().DelayMs(1) != 0 ||
+                edit().Game != "Other.exe" || ads.Text != "1500" || prompts != 5)
+                throw new Exception("Invalid ADS edit blocked the game switch or followed the output");
+            activate(foreign);
+            if (attached.GetValue(main) != foreign || ads.Text != "1500" || output().DelayMs(1) != 200 ||
+                currentInput().Disabled || currentInput().AlternateSelected)
+                throw new Exception("Game return must retain ADS text and effective delay but reset toggles");
+            currentInput().SyncButtons(0);
+            currentInput().Buttons(4, 1000);
+            if (currentInput().NextEntry.Delay != 200)
+                throw new Exception("Live ADS used the invalid draft instead of the previous delay");
+            currentInput().Buttons(8, 1001);
+            weight.Value = 7; // Ensure a mistaken save would change the file.
+            Click(main, "SaveProfile");
+            var adsMessage = ((TextBlock)main.FindName("Status")).Text;
+            if (!adsUnchanged() || !dirty() || ads.Text != "1500" || weight.Value != 7 ||
+                !adsMessage.Contains("1000") || !adsMessage.Contains("200"))
+                throw new Exception("Invalid ADS must block saving other edits without discarding them");
+            currentInput().Toggle();
+            currentInput().ToggleAlternate();
+            if (!currentInput().Disabled || !currentInput().AlternateSelected)
+                throw new Exception("Expected both toggles before reverting the changed profile");
+            Click(main, "RevertProfile");
+            if (!main.IsVisible || attached.GetValue(main) != foreign || dirty() || weight.Value != 6 ||
+                ads.Text != "200" || output().DelayMs(1) != 200 || !adsUnchanged() ||
+                currentInput().Disabled || currentInput().AlternateSelected)
+                throw new Exception("Reverting changed settings must restore ADS and reset toggles");
+            Console.WriteLine("PASS invalid ADS survives game switches, blocks save and reverts with changed settings");
+
+            // AC-036/042/046. Close only to the injected tray action, then
+            // verify that a corrected value really reaches the private store.
+            ads.Text = "";
+            if (!dirty() || output().DelayMs(1) != 200) throw new Exception("Empty ADS edit ignored");
+            var adsHide = hide.GetValue(main);
+            try
+            {
+                hide.SetValue(main, new Action(main.Hide));
+                main.Close();
+                Idle();
+                if (main.IsVisible || attached.GetValue(main) != foreign || dirty() || ads.Text != "200" ||
+                    output().DelayMs(1) != 200 || !adsUnchanged() || prompts != 5)
+                    throw new Exception("Tray close must discard the empty ADS edit without saving");
+                main.Show();
+                Idle();
+            }
+            finally { hide.SetValue(main, adsHide); }
+            ads.Text = "bad";
+            ads.Text = "375";
+            Click(main, "SaveProfile");
+            if (dirty() || output().DelayMs(1) != 375 || store.Load("Other.exe", true).DelayMs(1) != 375 ||
+                attached.GetValue(main) != foreign || prompts != 5)
+                throw new Exception("Corrected ADS delay did not save to its own game");
+            activate(live);
+            store.Save(beforeAds);
+            Console.WriteLine("PASS tray close discards invalid ADS and corrected delay saves");
+
             // AC-031/036. Creation itself must be unsaved, even before changing a value.
             games.SelectedItem = "Offline.exe";
             if (!((Button)main.FindName("CreateProfile")).IsEnabled) throw new Exception("Cannot create override");
@@ -1057,6 +1137,35 @@ class WindowsSmoke
         if (settings.DelayMs(1) != 0) throw new Exception("Partial invalid delay saved");
         delay.Text = "200";
         if (settings.DelayMs(1) != 200 || settings.DelayMs(3) != 0) throw new Exception("Independent delay edits");
+        // AC-036/046. Drive the same lost-focus handler without relying on OS keyboard focus.
+        var showDelay = main.GetType().GetMethod("ShowDelay", fields);
+        showDelay.Invoke(main, new object[] { 1 });
+        foreach (var bad in new[] { "", "-1", "x", "1001", "10000", "2.5", "1500" })
+        {
+            delay.Text = "150";
+            delay.Text = bad;
+            showDelay.Invoke(main, new object[] { 1 });
+            if (delay.Text != bad || settings.DelayMs(1) != 200 || delay.BorderBrush != Brushes.Firebrick)
+                throw new Exception("Invalid ADS delay erased or applied");
+        }
+        hide.SelectedIndex = 0;
+        enable.IsChecked = false;
+        if (hide.SelectedIndex != 3 || !settings.UseAlternate || delay.Text != "1500")
+            throw new Exception("Hidden delay error");
+        var delays = ((TextBox[])main.GetType().GetField("delayFields", fields).GetValue(main));
+        int previousAction = mouse[3].SelectedIndex;
+        mouse[3].SelectedIndex = 3;
+        delays[3].Text = "abc";
+        delay.Text = "1000";
+        if (settings.DelayMs(1) != 1000 || settings.DelayMs(3) != 0 || delays[3].Text != "abc" ||
+            !(bool)main.GetType().GetProperty("InvalidDelay", fields).GetValue(main, null))
+            throw new Exception("Independent invalid delay fields");
+        delays[3].Text = "0";
+        mouse[3].SelectedIndex = previousAction;
+        delay.Text = "200";
+        if ((bool)main.GetType().GetProperty("InvalidDelay", fields).GetValue(main, null))
+            throw new Exception("Valid delay failed to clear errors");
+        Console.WriteLine("PASS ADS invalid text, fallback, protected controls, independent corrections and bounds");
         setTrial.Invoke(main, new object[] { true });
         trialState = (InputState)main.GetType().GetField("testing", fields).GetValue(main);
         trialState.SyncButtons(0);

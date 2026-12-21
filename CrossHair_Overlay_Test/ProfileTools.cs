@@ -83,6 +83,7 @@ namespace External_Crosshair_Overlay
             {
                 var dialog = new ImportSettings(store, config.Game) { Owner = this };
                 if (dialog.ShowDialog() != true) return;
+                if (ReplacesMouseRows(dialog.Sections) && !CheckDelays()) return;
                 ApplyImport(dialog.SourceProfile, dialog.Sections);
             }
             catch (Exception ex) { Status.Text = "가져오기 실패  ·  " + ex.GetBaseException().Message; }
@@ -98,9 +99,12 @@ namespace External_Crosshair_Overlay
             Status.Text = sourceName + " → " + ProfileName + "  ·  가져온 설정을 확인하고 저장하세요.";
         }
 
+        static bool ReplacesMouseRows(SettingSections sections) =>
+            (sections & (SettingSections.Mouse | SettingSections.Alternate)) != 0;
+
         void RefreshEditor(SettingSections sections)
         {
-            if (EditingOutput && (sections & (SettingSections.Mouse | SettingSections.Alternate)) != 0)
+            if (EditingOutput && ReplacesMouseRows(sections))
             {
                 entryTimer.Stop();
                 state.ResetAlternate();
@@ -120,7 +124,7 @@ namespace External_Crosshair_Overlay
                 EditorChoice.IsEnabled = config.UseAlternate;
                 EditorChoice.SelectedIndex = editingAlternate ? 1 : 0;
                 HideUnfocused.IsChecked = config.HideWhenUnfocused;
-                LoadMouseRows();
+                if (ReplacesMouseRows(sections)) LoadMouseRows();
                 LoadStyle(Editing);
             }
             finally { loading = false; }
@@ -139,6 +143,7 @@ namespace External_Crosshair_Overlay
         {
             if (!ReadyToEdit()) return;
             var item = (MenuItem)sender;
+            if ((string)item.Tag != "Primary" && !CheckDelays()) return;
             if (MessageBox.Show(this, ProfileName + " · " + item.Header + "\n선택한 항목의 미저장 값도 초기화합니다.",
                 "초기화", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             ApplyReset((string)item.Tag);
