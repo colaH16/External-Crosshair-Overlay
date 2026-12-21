@@ -451,10 +451,24 @@ class WindowsSmoke
             Click(main, "SaveProfile");
             if (attached.GetValue(main) != sibling || store.Load("Offline.exe").Thickness != 15)
                 throw new Exception("Connected save detached");
-            second.Close();
-            main.GetType().GetMethod("Track", fields).Invoke(main, null);
-            if (attached.GetValue(main) != null || list.SelectedIndex != 1)
-                throw new Exception("Closed game must detach but keep editor");
+            // AC-036/043. Reproduce a tracking tick during the modal save question.
+            var originalPrompt = prompt.GetValue(main);
+            int duringSwitch = 0;
+            weight.Value = 16;
+            prompt.SetValue(main, new Func<MessageBoxResult>(() =>
+            {
+                if (++duringSwitch > 1) return MessageBoxResult.No;
+                second.Close();
+                main.GetType().GetMethod("Track", fields).Invoke(main, null);
+                return MessageBoxResult.Cancel;
+            }));
+            list.SelectedIndex = 2;
+            prompt.SetValue(main, originalPrompt);
+            if (duringSwitch != 1 || attached.GetValue(main) != null || list.SelectedIndex != 1 ||
+                weight.Value != 16 || store.Load("Offline.exe").Thickness != 15)
+                throw new Exception("Game exit reentered selection or lost edits on cancel");
+            Click(main, "RevertProfile");
+            Console.WriteLine("PASS game exits inside save question without reentrant selection");
             Console.WriteLine("PASS same EXE activation, connected save and game exit");
             // AC-035, AC-040. Work on a saved game without changing the active target or snapshot.
             var tools = (Button)main.FindName("ImportButton");

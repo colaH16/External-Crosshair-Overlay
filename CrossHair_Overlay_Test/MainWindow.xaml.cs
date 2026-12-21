@@ -682,17 +682,16 @@ namespace External_Crosshair_Overlay
             if (target != null && !target.Alive)
             {
                 var selected = Targets.SelectedItem as Target;
-                bool updateSelection = selected == null || selected.Matches(target) ||
-                    (!selected.IsWindow && SameGame(selected.Game));
+                // Only unregistered windows can be selected without opening an editor.
+                // A different saved row may be transient during the save prompt.
+                bool restoreCandidate = selected != null && selected.IsWindow && !selected.Matches(target);
                 target = null;
                 SetTestMode(false);
                 Profile.Text = config.Game + "  ·  연결 종료";
                 Reload(null, null);
-                if (!updateSelection)
+                if (restoreCandidate)
                 {
-                    var previous = Targets.Items.Cast<Target>().FirstOrDefault(x => x.Matches(selected) ||
-                        (!x.IsWindow && !selected.IsWindow &&
-                         string.Equals(x.Game, selected.Game, StringComparison.OrdinalIgnoreCase)));
+                    var previous = Targets.Items.Cast<Target>().FirstOrDefault(x => x.Matches(selected));
                     if (previous != null) Targets.SelectedItem = previous;
                 }
                 adjusting = false;
