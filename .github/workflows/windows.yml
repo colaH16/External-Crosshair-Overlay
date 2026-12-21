@@ -1,4 +1,5 @@
 name: Windows portable build
+run-name: "빌드 #${{ github.run_number }} · ${{ github.event.head_commit.message || github.ref_name }}"
 on:
   push:
     branches: [master, feature/precision-crosshair]
@@ -16,8 +17,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
-      - name: Build WPF release
-        run: msbuild CrossHair_Overlay_Test.sln /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+      - name: "Build WPF release · 빌드 #${{ github.run_number }}.${{ github.run_attempt }}"
+        run: |
+          "## 빌드 #$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT · $($env:GITHUB_SHA.Substring(0, 7))" >> $env:GITHUB_STEP_SUMMARY
+          msbuild CrossHair_Overlay_Test.sln /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
       - name: Test profiles, input, WPF startup and rendering
         timeout-minutes: 2
         run: ./tests/windows.ps1
