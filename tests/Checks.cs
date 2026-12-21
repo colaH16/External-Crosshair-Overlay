@@ -108,8 +108,146 @@ class Checks
         Check(stats.Count == 0 && stats.LastDelayMs == 0, "clear delayed diagnostics");
     }
 
+    static void CheckProfileTools()
+    {
+        // AC-035, AC-040
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(OverlayConfig));
+        Func<OverlayConfig, string> xml = value =>
+        {
+            using (var output = new StringWriter())
+            {
+                serializer.Serialize(output, value);
+                return output.ToString();
+            }
+        };
+        Func<OverlayConfig, OverlayConfig> clone = value =>
+        {
+            using (var input = new StringReader(xml(value)))
+                return (OverlayConfig)serializer.Deserialize(input);
+        };
+
+        var directory = Path.Combine(Path.GetTempPath(), "profile-tools-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var saver = new ConfigSaver(Path.Combine(directory, "checks.exe"), false);
+            var fallback = new OverlayConfig { Game = "Default", Thickness = 7, OffsetX = 31 };
+            var source = new OverlayConfig
+            {
+                Game = "Source.exe", Thickness = 9, Color = "#112233", OffsetX = 123, OffsetY = -45,
+                Alternate = new SightStyle { Thickness = 11, Color = "#445566" }, UseAlternate = false,
+                LeftAction = InputAction.ToggleHide, RightAction = InputAction.None,
+                MiddleAction = InputAction.Adjust, X1Action = InputAction.HoldAlternate,
+                X2Action = InputAction.ToggleAlternate, AlternateDelayMs = new[] { 1, 2, 3, 4, 5 },
+                Shortcuts = new[] { new Shortcut('Q', InputAction.Left, 1) }, HideWhenUnfocused = true
+            };
+            var target = new OverlayConfig
+            {
+                Game = "Target.exe", Thickness = 3, OffsetX = 7, OffsetY = 8,
+                Alternate = new SightStyle { Thickness = 5 }, UseAlternate = true,
+                AlternateDelayMs = new[] { 10, 20, 30, 40, 50 }
+            };
+            saver.Save(fallback);
+            saver.Save(source);
+            saver.Save(target);
+            var fallbackBefore = xml(saver.Load("Default", true));
+            var sourceBefore = xml(saver.Load("Source.exe", true));
+
+            for (int mask = 0; mask <= (int)SettingSections.All; mask++)
+            {
+                var sections = (SettingSections)mask;
+                var from = saver.Load("Source.exe", true);
+                var to = saver.Load("Target.exe", true);
+                var expected = clone(to);
+                var values = clone(from);
+                if ((sections & SettingSections.Primary) != 0) expected.CopyFrom(values);
+                if ((sections & SettingSections.Alternate) != 0)
+                {
+                    expected.Alternate = values.Alternate;
+                    expected.UseAlternate = values.UseAlternate;
+                }
+                if ((sections & SettingSections.Mouse) != 0)
+                {
+                    for (int i = 0; i < 5; i++) expected.SetMouseAction(i, values.MouseAction(i));
+                    expected.AlternateDelayMs = values.AlternateDelayMs;
+                }
+                if ((sections & SettingSections.Keyboard) != 0) expected.Shortcuts = values.Shortcuts;
+                if ((sections & SettingSections.Offset) != 0)
+                {
+                    expected.OffsetX = values.OffsetX;
+                    expected.OffsetY = values.OffsetY;
+                }
+
+                to.ImportSettings(from, sections);
+                bool exact = xml(to) == xml(expected) && xml(from) == sourceBefore;
+                bool separate = !ReferenceEquals(to.Shortcuts, from.Shortcuts)
+                    && !ReferenceEquals(to.Shortcuts[0], from.Shortcuts[0])
+                    && !ReferenceEquals(to.Alternate, from.Alternate)
+                    && !ReferenceEquals(to.AlternateDelayMs, from.AlternateDelayMs);
+
+                var imported = xml(to);
+                from.Thickness++;
+                from.Alternate.Thickness++;
+                from.AlternateDelayMs[0]++;
+                from.Shortcuts[0].Key++;
+                separate &= xml(to) == imported;
+                var changedSource = xml(from);
+                to.Thickness++;
+                to.Alternate.Thickness++;
+                to.AlternateDelayMs[0]++;
+                to.Shortcuts[0].Key++;
+                separate &= xml(from) == changedSource;
+
+                saver.Save(to);
+                bool preserved = xml(saver.Load("Default", true)) == fallbackBefore
+                    && xml(saver.Load("Source.exe", true)) == sourceBefore;
+                saver.Save(target);
+
+                var absent = clone(source);
+                absent.Alternate = null;
+                absent.UseAlternate = true;
+                var unchanged = clone(target);
+                unchanged.ImportSettings(absent, sections & SettingSections.Alternate);
+                bool skipped = xml(unchanged) == xml(target) && absent.Alternate == null;
+
+                Check(exact && separate && preserved && skipped, "AC-035 AC-040 import mask " + mask);
+            }
+
+            var reset = clone(source);
+            var resetExpected = clone(source);
+            var factory = new OverlayConfig();
+            for (int i = 0; i < 5; i++) resetExpected.SetMouseAction(i, factory.MouseAction(i));
+            resetExpected.AlternateDelayMs = factory.AlternateDelayMs;
+            resetExpected.Shortcuts = factory.Shortcuts;
+            resetExpected.HideWhenUnfocused = factory.HideWhenUnfocused;
+            reset.ResetInputSettings();
+            Check(xml(reset) == xml(resetExpected), "AC-035 AC-040 reset input only");
+            reset.Shortcuts[0].Key++;
+            reset.ResetInputSettings();
+            Check(xml(reset) == xml(resetExpected), "AC-035 AC-040 reset uses fresh factory shortcuts");
+
+            saver.DeleteGame("Source.exe");
+            var games = saver.SavedGames();
+            Check(games.Length == 1 && games[0] == "Target.exe"
+                && xml(saver.Load("Default", true)) == fallbackBefore,
+                "AC-035 AC-040 delete only selected game");
+
+            var bytes = File.ReadAllBytes(saver.FilePath);
+            foreach (var name in new[] { "Default", "default" })
+            {
+                bool rejected = false;
+                try { saver.DeleteGame(name); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected && bytes.SequenceEqual(File.ReadAllBytes(saver.FilePath)),
+                    "AC-035 AC-040 reject deleting " + name);
+            }
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     static void Main()
     {
+        CheckProfileTools();
         CheckDelay();
         var latency = new LatencyStats();
         Check(latency.Measure(1000) == null, "empty latency batch");

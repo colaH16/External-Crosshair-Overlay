@@ -328,6 +328,27 @@ class WindowsSmoke
             if (attached.GetValue(main) != null || list.SelectedIndex != 1)
                 throw new Exception("Closed game must detach but keep editor");
             Console.WriteLine("PASS same EXE activation, connected save and game exit");
+            // AC-035, AC-040. Work on a saved game without changing the active target or snapshot.
+            var tools = (Button)main.FindName("ImportButton");
+            if (!tools.IsEnabled) throw new Exception("Import disabled");
+            var dialog = new ImportSettings(store, "Offline.exe");
+            var sources = (ComboBox)dialog.FindName("Sources");
+            if (sources.Items.Count != 2 || dialog.SourceProfile == null || dialog.SourceProfile.Game != "Default" ||
+                ((CheckBox)dialog.FindName("Offset")).IsChecked != false)
+                throw new Exception("Import source list or default offset");
+            sources.SelectedIndex = 1;
+            if (dialog.SourceProfile.Game != "Other.exe") throw new Exception("Wrong copy source");
+            var applyImport = main.GetType().GetMethod("ApplyImport", fields);
+            applyImport.Invoke(main, new object[] { dialog.SourceProfile, SettingSections.Primary });
+            dialog.Close();
+            if (weight.Value != 6 || list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 15 ||
+                !(bool)main.GetType().GetProperty("HasChanges", fields).GetValue(main, null))
+                throw new Exception("Copy changed wrong target, saved early or bypassed dirty guard");
+            main.GetType().GetMethod("ApplyReset", fields).Invoke(main, new object[] { "Primary" });
+            if (weight.Value != 2 || list.SelectedIndex != 1 || store.Load("Other.exe").Thickness != 6)
+                throw new Exception("Primary reset changed unrelated profile");
+            Click(main, "SaveProfile");
+            Console.WriteLine("PASS selective profile import and unsaved section reset");
             main.Close();
             if (main.IsVisible || prompts != 5) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");

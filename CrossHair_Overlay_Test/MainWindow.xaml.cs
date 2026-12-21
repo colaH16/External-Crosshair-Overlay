@@ -281,7 +281,11 @@ namespace External_Crosshair_Overlay
             var item = Targets.SelectedItem as Target;
             // An unregistered window needs an explicit connection before it can be edited.
             bool pending = item != null && item.IsWindow && !item.Matches(target);
-            Pages.IsEnabled = SaveProfile.IsEnabled = !pending;
+            Pages.IsEnabled = SaveProfile.IsEnabled = ManageButton.IsEnabled = !pending;
+            ImportButton.IsEnabled = !pending && (!SameGame("Default") || savedTargets.Count > 0);
+            var actions = ManageButton.ContextMenu.Items;
+            ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
+            ((MenuItem)actions[actions.Count - 1]).IsEnabled = savedTargets.ContainsKey(config.Game);
             SaveProfile.ToolTip = pending ? "먼저 선택한 창에 연결하세요." : SaveLabel.Text;
             ConnectSaved.Visibility = item != null && item.Windows.Count != 0
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -456,6 +460,7 @@ namespace External_Crosshair_Overlay
             }
             editingAlternate = config.UseAlternate && EditorChoice.SelectedIndex == 1;
             LoadStyle(Editing);
+            UpdateTargetActions();
             loading = false;
             Apply();
         }
@@ -511,7 +516,7 @@ namespace External_Crosshair_Overlay
         // window on the dispatcher, outside both WM_INPUT and the native callback.
         void ObserveWindow(IntPtr hwnd)
         {
-            if (!tracker.IsEnabled || hwnd == observedWindow) return;
+            if (profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
             // Only cache a completed lookup. Hidden startup windows and transient
             // failures must be eligible on the next tracking tick, even at the same HWND.
             observedWindow = IntPtr.Zero;
@@ -520,7 +525,7 @@ namespace External_Crosshair_Overlay
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 activationQueued = false;
-                if (!tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+                if (profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
                 IntPtr current = activationWindow();
                 if (current == IntPtr.Zero || !IsWindowVisible(current)) return;
                 int pid, self;

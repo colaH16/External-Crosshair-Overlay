@@ -140,6 +140,10 @@
     <Compile Include="CrosshairLayout.cs" />
     <Compile Include="Config\InputState.cs" />
     <Compile Include="InputEditor.cs" />
+    <Compile Include="ProfileTools.cs" />
+    <Page Include="ImportSettings.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
     <Compile Include="Config\LatencyStats.cs" />
     <Compile Include="Diagnostics.cs" />
     <Compile Include="Config\OverlayConfig.cs" />

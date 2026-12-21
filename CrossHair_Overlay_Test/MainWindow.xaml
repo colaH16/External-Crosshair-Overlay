@@ -55,12 +55,27 @@
         <StackPanel DockPanel.Dock="Top">
                 <DockPanel Margin="0,0,0,10">
                     <TextBlock DockPanel.Dock="Left" FontSize="20" FontWeight="SemiBold" Text="Crosshair"/>
+                    <Button x:Name="ManageButton" DockPanel.Dock="Right" Content="초기화 · 삭제 ▾" Click="ShowProfileActions"
+                            Padding="8,2" Margin="10,0,0,0">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="기본 모양 초기화" Tag="Primary" Click="ResetSection"/>
+                                <MenuItem Header="보조 모양 초기화" Tag="Alternate" Click="ResetSection"/>
+                                <MenuItem Header="입력 설정 초기화" Tag="Input" Click="ResetSection"/>
+                                <Separator/>
+                                <MenuItem Header="현재 프로필 전체 초기화" Tag="All" Click="ResetSection"/>
+                                <MenuItem Header="저장된 게임 삭제…" Click="DeleteProfile"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <TextBlock x:Name="Profile" TextAlignment="Right" Foreground="#5032AD" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <DockPanel Margin="0,0,0,12">
                     <Button x:Name="ConnectSaved" DockPanel.Dock="Right" Click="ConnectProfile" Content="연결"
                             MinWidth="68" Visibility="Collapsed" ToolTip="저장된 게임의 실행 창에 연결"/>
                     <Button x:Name="OpenTarget" DockPanel.Dock="Right" Click="Attach" Content="편집" MinWidth="68"/>
+                    <Button x:Name="ImportButton" DockPanel.Dock="Right" Content="설정 가져오기" Click="ImportProfile"
+                            ToolTip="기본 설정이나 다른 게임에서 선택한 항목을 가져옵니다."/>
                     <Button x:Name="RefreshTargets" DockPanel.Dock="Right" Click="Reload" Content="새로 고침"/>
                     <ComboBox x:Name="Targets" DisplayMemberPath="Title" MaxDropDownHeight="340"
                               SelectionChanged="TargetChanged" IsSynchronizedWithCurrentItem="False"

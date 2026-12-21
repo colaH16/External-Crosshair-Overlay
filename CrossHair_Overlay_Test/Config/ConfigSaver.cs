@@ -71,6 +71,21 @@ namespace External_Crosshair_Overlay.Config
             var profiles = Read();
             profiles.RemoveAll(x => string.Equals(x?.Game, config.Game, StringComparison.OrdinalIgnoreCase));
             profiles.Add(config);
+            Write(profiles);
+        }
+
+        public void DeleteGame(string game)
+        {
+            if (string.IsNullOrWhiteSpace(game) || string.Equals(game, "Default", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("기본 설정은 삭제할 수 없습니다.");
+            var profiles = Read();
+            if (profiles.RemoveAll(x => string.Equals(x?.Game, game, StringComparison.OrdinalIgnoreCase)) == 0)
+                throw new InvalidOperationException("이미 삭제된 게임입니다. 목록을 새로 고쳐 주세요.");
+            Write(profiles);
+        }
+
+        void Write(List<OverlayConfig> profiles)
+        {
             string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {

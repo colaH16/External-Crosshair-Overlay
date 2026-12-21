@@ -5,6 +5,13 @@ using System.Xml.Serialization;
 namespace External_Crosshair_Overlay.Config
 {
     public enum DotShape { Square, Circle, Diamond, Ring }
+    [Flags]
+    public enum SettingSections
+    {
+        None = 0, Primary = 1, Alternate = 2, Mouse = 4, Keyboard = 8, Offset = 16,
+        All = Primary | Alternate | Mouse | Keyboard | Offset
+    }
+
     public enum Reach { Fixed, Game, Monitor }
 
     public class SightStyle
@@ -199,6 +206,44 @@ namespace External_Crosshair_Overlay.Config
         public bool HideWhenUnfocused { get; set; }
         public bool UseAlternate { get; set; }
         public SightStyle Alternate { get; set; }
+
+        // AC-035. The destination owns all mutable data and retains its identity.
+        public void ImportSettings(OverlayConfig source, SettingSections sections)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            if ((sections & ~SettingSections.All) != 0) throw new ArgumentOutOfRangeException(nameof(sections));
+            if ((sections & SettingSections.Primary) != 0) CopyFrom(source);
+            if ((sections & SettingSections.Alternate) != 0 && source.Alternate != null)
+            {
+                Alternate = source.Alternate.Copy();
+                UseAlternate = source.UseAlternate;
+            }
+            if ((sections & SettingSections.Mouse) != 0)
+            {
+                var delays = new int[5];
+                for (int i = 0; i < delays.Length; i++)
+                {
+                    SetMouseAction(i, source.MouseAction(i));
+                    delays[i] = source.DelayMs(i);
+                }
+                AlternateDelayMs = delays;
+            }
+            if ((sections & SettingSections.Keyboard) != 0)
+                Shortcuts = source.Shortcuts == null ? null : Array.ConvertAll(source.Shortcuts,
+                    key => key == null ? null : new Shortcut(key.Key, key.Action, key.Modifiers));
+            if ((sections & SettingSections.Offset) != 0)
+            {
+                OffsetX = source.OffsetX;
+                OffsetY = source.OffsetY;
+            }
+        }
+
+        public void ResetInputSettings()
+        {
+            var defaults = new OverlayConfig();
+            ImportSettings(defaults, SettingSections.Mouse | SettingSections.Keyboard);
+            HideWhenUnfocused = defaults.HideWhenUnfocused;
+        }
 
         public void EnableAlternate()
         {
