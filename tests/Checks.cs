@@ -360,6 +360,47 @@ class Checks
             && rows.Any(r => r.Game == "Both.exe" && r.HasProfile && r.Enabled)
             && rows.Any(r => r.Game == "Auto.exe" && !r.HasProfile && r.Enabled)
             && !rows.Any(r => r.Game == "Neither.exe"), "four detection and profile combinations");
+        // AC-031/039/040. Editor saves never create implicitly or change detection.
+        var editorBefore = File.ReadAllText(s.FilePath);
+        var editorDetection = string.Join("|", s.Games().Where(r => r.Enabled).Select(r => r.Game));
+        var editorDraft = new OverlayConfig { Game = "Editor.exe", Thickness = 15 };
+        Check(ConfigThrows<InvalidOperationException>(() => s.SaveEditor(editorDraft, false))
+            && File.ReadAllText(s.FilePath) == editorBefore, "editor save cannot create implicitly");
+        Check(s.LoadApplied("Editor.exe").Game == "Default"
+            && s.LoadApplied("Editor.exe", true) == null
+            && !s.SavedGames().Contains("Editor.exe")
+            && File.ReadAllText(s.FilePath) == editorBefore, "applied load is read only");
+
+        s.SaveEditor(new OverlayConfig { Game = "Default", Thickness = 14 }, false);
+        var editorFallback = s.LoadApplied("Editor.exe");
+        var detectedFallback = s.LoadApplied("Auto.exe", true);
+        Check(editorFallback.Game == "Default" && editorFallback.Thickness == 14
+            && detectedFallback.Game == "Default" && detectedFallback.Thickness == 14,
+            "actual Default profile applied without override");
+        Check(ConfigThrows<InvalidOperationException>(() =>
+            s.SaveEditor(new OverlayConfig { Game = "Default", Thickness = 16 }, true))
+            && s.LoadApplied("Default").Thickness == 14, "Default cannot be created as a game");
+
+        s.SaveEditor(editorDraft, true);
+        var editorCreated = s.LoadApplied("Editor.exe");
+        Check(editorCreated.Game == "Editor.exe" && editorCreated.Thickness == 15
+            && s.LoadApplied("Editor.exe", true) == null, "explicit creation without detection");
+        Check(ConfigThrows<InvalidOperationException>(() =>
+            s.SaveEditor(new OverlayConfig { Game = "EDITOR.EXE", Thickness = 16 }, true))
+            && s.LoadApplied("Editor.exe").Thickness == 15, "creation cannot replace profile");
+
+        editorDraft.Thickness = 17;
+        s.SaveEditor(editorDraft, false);
+        Check(s.LoadApplied("Editor.exe").Thickness == 17, "existing profile updated");
+
+        s.DeleteGame("Editor.exe");
+        var editorDeleted = File.ReadAllText(s.FilePath);
+        Check(ConfigThrows<InvalidOperationException>(() => s.SaveEditor(editorDraft, false))
+            && File.ReadAllText(s.FilePath) == editorDeleted
+            && s.LoadApplied("Editor.exe").Game == "Default", "stale save cannot restore deleted profile");
+        Check(string.Join("|", s.Games().Where(r => r.Enabled).Select(r => r.Game)) == editorDetection,
+            "editor operations leave detection untouched");
+        File.WriteAllText(s.FilePath, editorBefore);
         s.DeleteGame("Manual.exe");
         Check(!s.Games().Any(r => r.Game == "Manual.exe"), "deletion cannot register a game");
         s.Save(new OverlayConfig { Game = "Manual.exe" });

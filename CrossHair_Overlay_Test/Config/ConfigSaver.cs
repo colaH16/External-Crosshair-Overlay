@@ -132,10 +132,46 @@ namespace External_Crosshair_Overlay.Config
         public OverlayConfig LoadImportSource(string game) =>
             Resolve(Read(), game, IsGame(game), true);
 
-        public OverlayConfig LoadDetected(string game)
+        // AC-031/039. Resolve ownership before constructing the editor or input state.
+        public OverlayConfig LoadDetected(string game) => LoadApplied(game, true);
+
+        public OverlayConfig LoadApplied(string game, bool requireDetection = false)
         {
             var doc = Read();
-            return IsGame(game) && Detected(doc, game) ? Resolve(doc, game, false, false) : null;
+            if (requireDetection && (!IsGame(game) || !Detected(doc, game))) return null;
+            var config = IsGame(game) ? doc.Profiles.Find(x => Same(x?.Game, game)) : null;
+            if (config != null)
+                config.Game = game;
+            else
+            {
+                config = doc.Profiles.Find(x => Same(x?.Game, "Default")) ?? new OverlayConfig();
+                config.Game = "Default";
+            }
+            config.Normalize();
+            return config;
+        }
+
+        public void SaveEditor(OverlayConfig config, bool creating)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+            if (string.IsNullOrWhiteSpace(config.Game))
+                throw new InvalidOperationException("게임을 먼저 선택하세요.");
+            Update(doc =>
+            {
+                var exists = doc.Profiles.Any(x => Same(x?.Game, config.Game));
+                if (creating)
+                {
+                    if (!IsGame(config.Game))
+                        throw new InvalidOperationException("Default 설정은 새 게임으로 만들 수 없습니다.");
+                    if (exists)
+                        throw new InvalidOperationException("이미 저장된 게임 설정이 있어 덮어쓰지 않습니다. 목록을 새로 고쳐 주세요.");
+                }
+                else if (IsGame(config.Game) && !exists)
+                    throw new InvalidOperationException("저장된 게임 설정이 없습니다. 목록을 새로 고쳐 주세요.");
+                doc.Profiles.RemoveAll(x => Same(x?.Game, config.Game));
+                doc.Profiles.Add(config);
+                return true;
+            });
         }
 
         static bool Detected(ProfileDocument doc, string game) =>
