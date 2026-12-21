@@ -125,6 +125,7 @@ namespace External_Crosshair_Overlay
         {
             try
             {
+                LoadStartupPreferences();
                 store = new ConfigSaver(System.Windows.Forms.Application.ExecutablePath,
                     Environment.GetCommandLineArgs().Contains("--documents", StringComparer.OrdinalIgnoreCase));
                 input = new RawInput(new WindowInteropHelper(this).Handle, Buttons, OnKey, WindowChanged, ResyncButtons);
@@ -166,15 +167,24 @@ namespace External_Crosshair_Overlay
             };
             tracker.Start();
             ObserveWindow(activationWindow());
+            try { InitializeTray(); }
+            catch (Exception ex)
+            {
+                DisposeTray();
+                Status.Text = "트레이 시작 실패  ·  " + ex.GetBaseException().Message;
+            }
         }
 
         void OnClosingWindow(object sender, CancelEventArgs e)
         {
-            if (config != null && !CanLeaveProfile())
+            if (HideInsteadOfClose(e)) return;
+            if (config != null && !leaveApproved && !CanLeaveProfile())
             {
                 e.Cancel = true;
+                exitRequested = false;
                 return;
             }
+            DisposeTray();
             tracker.Stop();
             entryTimer.Stop();
             target = null;
@@ -191,7 +201,7 @@ namespace External_Crosshair_Overlay
 
         bool CanLeaveProfile()
         {
-            if (!HasChanges) return true;
+            if (!PendingLength && !HasChanges) return true;
             var answer = askBeforeLeaving();
             return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && TrySave());
         }
@@ -545,7 +555,7 @@ namespace External_Crosshair_Overlay
         // window on the dispatcher, outside both WM_INPUT and the native callback.
         void ObserveWindow(IntPtr hwnd)
         {
-            if (profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
+            if (pauseDetection || profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
             // Only cache a completed lookup. Hidden startup windows and transient
             // failures must be eligible on the next tracking tick, even at the same HWND.
             observedWindow = IntPtr.Zero;
@@ -554,7 +564,7 @@ namespace External_Crosshair_Overlay
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 activationQueued = false;
-                if (profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+                if (pauseDetection || profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
                 IntPtr current = activationWindow();
                 if (current == IntPtr.Zero || !IsWindowVisible(current)) return;
                 int pid, self;
@@ -745,6 +755,11 @@ namespace External_Crosshair_Overlay
 
         bool TrySave()
         {
+            if (PendingLength)
+            {
+                ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                if (PendingLength) { Status.Text = "선 길이를 확인하세요."; return false; }
+            }
             if (!ColorsValid)
             {
                 Status.Text = "색상을 #RRGGBB 형식으로 입력하세요.";
@@ -915,7 +930,7 @@ namespace External_Crosshair_Overlay
 
         void UpdateVisibility()
         {
-            bool visible = state.Visible && (focused || !config.HideWhenUnfocused);
+            bool visible = !overlayHiddenByTray && state.Visible && (focused || !config.HideWhenUnfocused);
             overlay.Sight.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
             overlay.Adjust.Visibility = adjusting && visible ? Visibility.Visible : Visibility.Collapsed;
         }

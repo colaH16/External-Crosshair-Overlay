@@ -536,6 +536,19 @@ class Checks
         try
         {
             ConfigRecovery(root);
+            // AC-041/042. No registry, login or real tray access in tests.
+            string prefs = Path.Combine(root, "options.xml");
+            var options = AppPreferences.Load(prefs);
+            Check(!options.StartInTray && options.MinimizeToTray && !options.CloseToTray &&
+                !File.Exists(prefs), "tray defaults with no startup writes");
+            options.StartInTray = options.CloseToTray = true;
+            options.MinimizeToTray = false;
+            options.Save(prefs);
+            var readPrefs = AppPreferences.Load(prefs);
+            Check(readPrefs.StartInTray && !readPrefs.MinimizeToTray && readPrefs.CloseToTray, "tray options roundtrip");
+            File.WriteAllText(prefs, "<AppPreferences Version='2'/>");
+            Check(ConfigThrows<InvalidDataException>(() => options.Save(prefs)) &&
+                File.ReadAllText(prefs).Contains("Version='2'"), "keep newer preferences");
             // AC-021: an explicitly unassigned keyboard stays empty after a restart.
             var hotkeys = new ConfigSaver(Path.Combine(root, "hotkeys.exe"), false);
             hotkeys.Save(new OverlayConfig { Game = "test.exe", Shortcuts = new Shortcut[0] });

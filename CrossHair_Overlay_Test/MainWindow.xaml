@@ -318,6 +318,29 @@
               </StackPanel>
             </ScrollViewer>
           </TabItem>
+          <TabItem Header="일반">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <StackPanel x:Name="StartupPanel">
+                      <TextBlock Text="Windows 시작 및 트레이" FontWeight="SemiBold" Foreground="#5032AD"/>
+                      <CheckBox Margin="0,14,0,6" x:Name="LoginCheck" Content="Windows 로그인 시 실행 (현재 사용자)" Click="LoginClicked"/>
+                      <TextBlock x:Name="LoginStatus" TextWrapping="Wrap"/>
+                      <Button x:Name="RepairButton" Content="현재 실행 파일 경로로 복구" Visibility="Collapsed"
+                              HorizontalAlignment="Left" Click="RepairLoginClicked"/>
+                      <CheckBox Margin="0,8" x:Name="StartTrayCheck" Content="설정 창을 트레이로 숨겨 시작" Click="StartupChanged"/>
+                      <CheckBox Margin="0,8" x:Name="MinTrayCheck" Content="최소화하면 트레이로 보내기" Click="StartupChanged"/>
+                      <CheckBox Margin="0,8" x:Name="CloseTrayCheck" Content="닫으면 종료하지 않고 트레이로 보내기" Click="StartupChanged"/>
+                      <TextBlock TextWrapping="Wrap" Foreground="#51566F" Margin="0,10,0,0"
+                        Text="이 옵션들은 즉시 반영됩니다. 트레이 아이콘을 두 번 누르면 설정 창이 열립니다. 앱을 끝내려면 트레이 메뉴에서 종료를 선택하세요."/>
+                    </StackPanel>
+                    <TextBlock x:Name="StartupStatus" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
         </TabControl>
         </DockPanel>
     </DockPanel>

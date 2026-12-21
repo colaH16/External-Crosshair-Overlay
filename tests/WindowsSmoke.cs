@@ -401,6 +401,10 @@ class WindowsSmoke
         var path = (TextBlock)main.FindName("PathText");
         if (!main.IsVisible || !path.Text.EndsWith(".conf")) throw new Exception("Startup or raw input failed");
         Console.WriteLine("PASS WPF startup and raw input registration");
+        // AC-041, AC-042: a test host must never register login or hide the app.
+        if (((StackPanel)main.FindName("StartupPanel")).IsEnabled || !main.IsVisible)
+            throw new Exception("Smoke host must not initialize desktop integration");
+        Console.WriteLine("PASS isolated login and tray preferences in test host");
         // AC-044: compare the EXE resource and actual CI run against the title.
         string file = typeof(ECO_MainGUI).Assembly.Location;
         string version = System.Diagnostics.FileVersionInfo.GetVersionInfo(file).FileVersion;

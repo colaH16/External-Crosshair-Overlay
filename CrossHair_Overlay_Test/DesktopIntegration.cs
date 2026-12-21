@@ -1,0 +1,219 @@
+using Microsoft.Win32;
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using External_Crosshair_Overlay.Config;
+using Forms = System.Windows.Forms;
+
+namespace External_Crosshair_Overlay
+{
+    public partial class ECO_MainGUI
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunName = "ExternalCrosshairOverlay";
+
+        // False under WindowsSmoke.exe: no settings I/O, registry access or tray.
+        static readonly bool OwnProcess =
+            Assembly.GetEntryAssembly() == typeof(ECO_MainGUI).Assembly;
+        static string QuotedExe => "\"" + typeof(ECO_MainGUI).Assembly.Location + "\"";
+        static bool DocumentsArgument => Environment.GetCommandLineArgs()
+            .Contains("--documents", StringComparer.OrdinalIgnoreCase);
+        static string PreferencesFile => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ExternalCrosshairOverlay", Path.GetFileNameWithoutExtension(typeof(ECO_MainGUI).Assembly.Location) + ".settings.xml");
+
+        AppPreferences startup = new AppPreferences();
+        Forms.NotifyIcon tray;
+        System.Drawing.Icon trayIcon;
+        WindowState restoreState = WindowState.Normal;
+        bool exitRequested, leaveApproved, overlayHiddenByTray, pauseDetection;
+
+        void LoadStartupPreferences()
+        {
+            if (!OwnProcess) { StartupPanel.IsEnabled = false; return; }
+            try { startup = AppPreferences.Load(PreferencesFile); }
+            catch (Exception ex)
+            {
+                StartupPanel.IsEnabled = false;
+                StartupStatus.Text = "앱 설정을 읽을 수 없습니다. " + ex.GetBaseException().Message;
+            }
+            SyncPreferences();
+            RefreshLogin();
+        }
+
+        void SyncPreferences()
+        {
+            StartTrayCheck.IsChecked = startup.StartInTray;
+            MinTrayCheck.IsChecked = startup.MinimizeToTray;
+            CloseTrayCheck.IsChecked = startup.CloseToTray;
+        }
+
+        void RefreshLogin()
+        {
+            try
+            {
+                string command;
+                using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+                    command = key?.GetValue(RunName) as string;
+                bool exists = command != null;
+                bool current = exists &&
+                    (command.Equals(QuotedExe, StringComparison.OrdinalIgnoreCase) ||
+                     command.StartsWith(QuotedExe + " ", StringComparison.OrdinalIgnoreCase));
+                LoginCheck.IsChecked = exists;
+                RepairButton.Visibility = exists && !current ? Visibility.Visible : Visibility.Collapsed;
+                LoginStatus.Text = exists && !current ? "등록된 경로가 현재 실행 파일과 다릅니다." : "";
+            }
+            catch (Exception ex) { LoginStatus.Text = "로그인 설정 확인 실패: " + ex.Message; }
+        }
+
+        void SetLogin(bool enable)
+        {
+            if (!OwnProcess) return;
+            string error = null;
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (enable)
+                    {
+                        var command = QuotedExe + (DocumentsArgument ? " --documents" : "");
+                        if (command.Length > 260)
+                            throw new InvalidOperationException("경로가 너무 깁니다 (최대 260자).");
+                        key.SetValue(RunName, command, RegistryValueKind.String);
+                    }
+                    else key.DeleteValue(RunName, false);
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            RefreshLogin();
+            if (error != null) LoginStatus.Text = "로그인 설정 변경 실패: " + error;
+        }
+
+        void LoginClicked(object sender, RoutedEventArgs e) => SetLogin(LoginCheck.IsChecked == true);
+        void RepairLoginClicked(object sender, RoutedEventArgs e) => SetLogin(true);
+
+        void StartupChanged(object sender, RoutedEventArgs e)
+        {
+            if (!OwnProcess) return;
+            try
+            {
+                var updated = AppPreferences.Load(PreferencesFile);
+                updated.StartInTray = StartTrayCheck.IsChecked == true;
+                updated.MinimizeToTray = MinTrayCheck.IsChecked == true;
+                updated.CloseToTray = CloseTrayCheck.IsChecked == true;
+                updated.Save(PreferencesFile);
+                startup = updated;
+                StartupStatus.Text = "시작 및 트레이 설정을 저장했습니다.";
+            }
+            catch (Exception ex) { SyncPreferences(); StartupStatus.Text = ex.GetBaseException().Message; }
+        }
+
+        // Call only after OnLoad has succeeded.
+        void InitializeTray()
+        {
+            if (!OwnProcess || tray != null) return;
+            try { trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(typeof(ECO_MainGUI).Assembly.Location); }
+            catch (ArgumentException) { } // UNC paths
+
+            var menu = new Forms.ContextMenuStrip();
+            var game = new Forms.ToolStripMenuItem { Enabled = false };
+            var visible = new Forms.ToolStripMenuItem("오버레이 표시");
+            visible.Click += (s, e) =>
+            {
+                overlayHiddenByTray = !overlayHiddenByTray;
+                UpdateVisibility();
+            };
+            menu.Items.Add("창 열기", null, (s, e) => ShowFromTray());
+            menu.Items.Add(game);
+            menu.Items.Add(visible);
+            var automatic = new Forms.ToolStripMenuItem("자동 탐지 사용 (이번 실행)");
+            automatic.Click += (s, e) =>
+            {
+                pauseDetection = !pauseDetection;
+                observedWindow = IntPtr.Zero;
+            };
+            menu.Items.Add(automatic);
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add("종료", null, (s, e) => Dispatcher.BeginInvoke(new Action(ExitFromTray)));
+            menu.Opening += (s, e) =>
+            {
+                game.Text = "게임: " + (target?.Game ?? target?.Title ?? "선택 없음").Replace("&", "&&");
+                visible.Checked = !overlayHiddenByTray;
+                automatic.Checked = !pauseDetection;
+            };
+
+            tray = new Forms.NotifyIcon
+            {
+                Icon = trayIcon ?? System.Drawing.SystemIcons.Application,
+                Text = "External Crosshair Overlay",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+            tray.DoubleClick += (s, e) => ShowFromTray();
+            StateChanged += TrayStateChanged;
+            Application.Current.SessionEnding += TraySessionEnding;
+
+            if (startup.StartInTray) Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (tray != null && !exitRequested && StartupPanel.IsEnabled) Hide();
+            }));
+        }
+
+        void TrayStateChanged(object sender, EventArgs e)
+        {
+            if (WindowState != WindowState.Minimized) restoreState = WindowState;
+            else if (tray != null && startup.MinimizeToTray) Hide();
+        }
+
+        void ShowFromTray()
+        {
+            if (!IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = restoreState;
+            Activate();
+        }
+
+        void ExitFromTray()
+        {
+            // A modal dialog is open: let the user finish it first.
+            if (!IsWindowEnabled(new WindowInteropHelper(this).Handle)) { Activate(); return; }
+            if (HasChanges || PendingLength) ShowFromTray();
+            exitRequested = true;
+            Close();
+        }
+
+        bool HideInsteadOfClose(CancelEventArgs e)
+        {
+            if (tray == null || !startup.CloseToTray || exitRequested || leaveApproved) return false;
+            e.Cancel = true;
+            Dispatcher.BeginInvoke(new Action(() => { if (tray != null && !exitRequested) Hide(); }));
+            return true;
+        }
+
+        // WPF shutdown ignores Closing cancellation, so ask here.
+        void TraySessionEnding(object sender, SessionEndingCancelEventArgs e)
+        {
+            if (e.Cancel) return;
+            if (HasChanges || PendingLength) ShowFromTray();
+            if (CanLeaveProfile()) leaveApproved = true;
+            else e.Cancel = true;
+        }
+
+        void DisposeTray()
+        {
+            if (tray == null) return;
+            StateChanged -= TrayStateChanged;
+            Application.Current.SessionEnding -= TraySessionEnding;
+            tray.Visible = false;
+            tray.ContextMenuStrip?.Dispose();
+            tray.Dispose();
+            trayIcon?.Dispose();
+            tray = null;
+        }
+    }
+}
