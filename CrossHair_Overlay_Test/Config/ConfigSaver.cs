@@ -81,7 +81,7 @@ namespace External_Crosshair_Overlay.Config
             var doc = Read();
             foreach (var profile in doc.Profiles)
                 if (IsGame(profile?.Game) && !games.ContainsKey(profile.Game))
-                    games.Add(profile.Game, new Detection { Game = profile.Game, Enabled = true, HasProfile = true });
+                    games.Add(profile.Game, new Detection { Game = profile.Game, HasProfile = true });
             foreach (var rule in doc.Detection)
             {
                 if (!IsGame(rule?.Game)) continue;
@@ -100,8 +100,7 @@ namespace External_Crosshair_Overlay.Config
             Update(doc =>
             {
                 doc.Detection.RemoveAll(x => Same(x?.Game, game));
-                // An explicit opt-out survives removing and recreating the override.
-                doc.Detection.Add(new Detection { Game = game, Enabled = enabled });
+                if (enabled) doc.Detection.Add(new Detection { Game = game, Enabled = true });
                 return true;
             });
         }
@@ -145,11 +144,7 @@ namespace External_Crosshair_Overlay.Config
             Update(doc =>
             {
                 var profiles = doc.Profiles;
-                // Existing profiles without a rule predate the checkbox and retain
-                // automatic detection. First save must not turn an unchecked box on.
-                bool existing = profiles.RemoveAll(x => Same(x?.Game, config.Game)) != 0;
-                if (!existing && IsGame(config.Game) && !doc.Detection.Any(x => Same(x?.Game, config.Game)))
-                    doc.Detection.Add(new Detection { Game = config.Game, Enabled = false });
+                profiles.RemoveAll(x => Same(x?.Game, config.Game));
                 profiles.Add(config);
                 return true;
             });
@@ -165,9 +160,6 @@ namespace External_Crosshair_Overlay.Config
             {
                 if (doc.Profiles.RemoveAll(x => Same(x?.Game, game)) == 0)
                     throw new InvalidOperationException("저장된 게임 설정이 없습니다.");
-                bool detect = doc.Detection.LastOrDefault(x => Same(x?.Game, game))?.Enabled ?? true;
-                doc.Detection.RemoveAll(x => Same(x?.Game, game));
-                doc.Detection.Add(new Detection { Game = game, Enabled = detect });
                 return true;
             });
         }
@@ -301,6 +293,7 @@ namespace External_Crosshair_Overlay.Config
                     var profiles = (ProfileDocument)Serializer.Deserialize(reader);
                     if (profiles == null) throw new InvalidOperationException("빈 설정 문서입니다.");
                     while (reader.Read()) { } // Reject trailing garbage.
+                    if (version == null) MigrateLegacyRegistrations(profiles);
                     return profiles;
                 }
             }
@@ -308,6 +301,17 @@ namespace External_Crosshair_Overlay.Config
             {
                 throw new InvalidOperationException("설정 파일이 손상되었습니다.", error);
             }
+        }
+
+        // Before schema v1 a game registration and its settings shared a single entry.
+        // Convert that format in memory. Only an explicit write persists the migration.
+        static void MigrateLegacyRegistrations(ProfileDocument document)
+        {
+            var seen = new HashSet<string>(document.Detection.Select(x => x?.Game),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in document.Profiles)
+                if (IsGame(entry?.Game) && seen.Add(entry.Game))
+                    document.Detection.Add(new Detection { Game = entry.Game, Enabled = true });
         }
 
         static byte[] Serialize(ProfileDocument document)

@@ -31,7 +31,7 @@ namespace External_Crosshair_Overlay
             public string Game { get; set; }
             public IntPtr Handle { get; set; }
             public int Id { get; set; }
-            public bool Auto { get; set; } = true;
+            public bool Auto { get; set; }
             public bool HasProfile { get; set; } = true;
             public string Detail => (!HasProfile ? " · 기본값" : "") + (!Auto ? " · 수동" : "");
             public readonly List<Target> Windows = new List<Target>();
@@ -63,7 +63,8 @@ namespace External_Crosshair_Overlay
         readonly BitmapSource[] pictures = new BitmapSource[2];
         bool editingAlternate;
         bool updatingTargets;
-        Dictionary<string, Target> savedTargets;
+        Dictionary<string, Target> gameRows;
+        readonly HashSet<string> detectionTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IntPtr observedWindow;
         bool activationQueued;
         Func<IntPtr> activationWindow = GetForegroundWindow;
@@ -251,11 +252,14 @@ namespace External_Crosshair_Overlay
 
         void BindTargets(List<Target> list, List<Target> windows)
         {
-            savedTargets = list.Skip(1).ToDictionary(x => x.Game, StringComparer.OrdinalIgnoreCase);
+            gameRows = list.Skip(1).ToDictionary(x => x.Game, StringComparer.OrdinalIgnoreCase);
+            detectionTargets.Clear();
+            foreach (var row in gameRows.Values)
+                if (row.Auto) detectionTargets.Add(row.Game);
             foreach (var window in windows)
             {
                 Target profile;
-                if (savedTargets.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
+                if (gameRows.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
                 else list.Add(window);
             }
             var view = new ListCollectionView(list);
@@ -314,11 +318,11 @@ namespace External_Crosshair_Overlay
             bool pending = item != null && item.IsWindow && !item.Matches(target);
             Pages.IsEnabled = SaveProfile.IsEnabled = ManageButton.IsEnabled = !pending;
             RevertProfile.IsEnabled = !pending;
-            ImportButton.IsEnabled = !pending && (!SameGame("Default") || savedTargets.Values.Any(row => row.HasProfile));
+            ImportButton.IsEnabled = !pending && (!SameGame("Default") || gameRows.Values.Any(row => row.HasProfile));
             var actions = ManageButton.ContextMenu.Items;
             ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
             Target current;
-            bool known = savedTargets.TryGetValue(config.Game, out current);
+            bool known = gameRows.TryGetValue(config.Game, out current);
             ((MenuItem)actions[actions.Count - 1]).IsEnabled = known && current.HasProfile;
             AutoDetect.Visibility = SameGame("Default") ? Visibility.Collapsed : Visibility.Visible;
             AutoDetect.IsEnabled = !pending;
@@ -418,7 +422,7 @@ namespace External_Crosshair_Overlay
             if (automatic && target != null)
             {
                 // The process may have launched since the last manual refresh.
-                var row = savedTargets[item.Game];
+                var row = gameRows[item.Game];
                 row.Windows.RemoveAll(x => !x.Alive);
                 if (!row.Windows.Any(x => x.Matches(item)))
                 {
@@ -572,7 +576,7 @@ namespace External_Crosshair_Overlay
                 int pid, self;
                 GetWindowThreadProcessId(new WindowInteropHelper(this).Handle, out self);
                 if (GetWindowThreadProcessId(current, out pid) == 0) return;
-                if (pid == self || savedTargets.Count == 0 || (current == target?.Handle && pid == target.Id))
+                if (pid == self || detectionTargets.Count == 0 || (current == target?.Handle && pid == target.Id))
                 {
                     observedWindow = current;
                     return;
@@ -586,8 +590,7 @@ namespace External_Crosshair_Overlay
                 catch (InvalidOperationException) { return; }
                 catch (Win32Exception) { return; }
                 observedWindow = current;
-                Target match;
-                if (!savedTargets.TryGetValue(game, out match) || !match.Auto) return;
+                if (!detectionTargets.Contains(game)) return;
                 var caption = new System.Text.StringBuilder(512);
                 GetWindowText(current, caption, caption.Capacity);
                 AutoConnect(new Target { Handle = current, Id = pid, Game = game,
@@ -597,8 +600,7 @@ namespace External_Crosshair_Overlay
 
         void AutoConnect(Target candidate, Func<IntPtr> activeWindow)
         {
-            Target profile;
-            if (!savedTargets.TryGetValue(candidate.Game, out profile) || !profile.Auto || candidate.Matches(target) ||
+            if (!detectionTargets.Contains(candidate.Game) || candidate.Matches(target) ||
                 candidate.Handle != activeWindow() || !candidate.Alive) return;
             Open(candidate, true, activeWindow);
         }

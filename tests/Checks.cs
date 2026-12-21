@@ -328,7 +328,29 @@ class Checks
         s.Save(c);
         Check(s.Games().Single().Enabled, "old game detection retained after update");
         s.DeleteGame("A.EXE");
-        Check(s.SavedGames().Length == 0, "legacy load and delete");
+        Check(s.SavedGames().Length == 0 && s.Games().Single().Enabled, "legacy load and delete");
+        s.SetDetection("a.exe", false);
+        s.Save(c);
+        Check(!s.Games().Single().Enabled && !File.ReadAllText(s.FilePath).Contains("<Detection"),
+            "legacy detection removed permanently");
+
+        // AC-039. The detection list is authoritative in the current format.
+        var xml = "<ArrayOfOverlayConfig schemaVersion='1'><OverlayConfig Game='Manual.exe'/>" +
+            "<OverlayConfig Game='Both.exe'/><Detection Game='Both.exe' Enabled='true'/>" +
+            "<Detection Game='Auto.exe' Enabled='true'/></ArrayOfOverlayConfig>";
+        File.WriteAllText(s.FilePath, xml);
+        var rows = s.Games();
+        Check(rows.Length == 3 && rows.Any(r => r.Game == "Manual.exe" && r.HasProfile && !r.Enabled)
+            && rows.Any(r => r.Game == "Both.exe" && r.HasProfile && r.Enabled)
+            && rows.Any(r => r.Game == "Auto.exe" && !r.HasProfile && r.Enabled)
+            && !rows.Any(r => r.Game == "Neither.exe"), "four detection and profile combinations");
+        s.DeleteGame("Manual.exe");
+        Check(!s.Games().Any(r => r.Game == "Manual.exe"), "deletion cannot register a game");
+        s.Save(new OverlayConfig { Game = "Manual.exe" });
+        var doc = new System.Xml.XmlDocument();
+        doc.Load(s.FilePath);
+        Check(doc.GetElementsByTagName("Detection").Count == 2 &&
+            !s.Games().Single(r => r.Game == "Manual.exe").Enabled, "profile-only save leaves detection untouched");
     }
 
     // AC-021

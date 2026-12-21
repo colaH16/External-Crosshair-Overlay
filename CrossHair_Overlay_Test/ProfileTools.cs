@@ -188,7 +188,7 @@ namespace External_Crosshair_Overlay
         void DeleteProfile(object sender, RoutedEventArgs e)
         {
             Target row;
-            if (!SaveProfile.IsEnabled || !savedTargets.TryGetValue(config.Game, out row) || !row.HasProfile) return;
+            if (!SaveProfile.IsEnabled || !gameRows.TryGetValue(config.Game, out row) || !row.HasProfile) return;
             string effect = row.Auto ? "자동 탐지는 계속 사용합니다." : "자동 탐지는 꺼진 상태로 유지됩니다.";
             if (MessageBox.Show(this, config.Game + "의 전용 설정과 미저장 편집을 모두 지우고 기본 설정을 따를까요?\n" + effect,
                 "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
