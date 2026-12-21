@@ -36,7 +36,7 @@
         </Style>
         <Style TargetType="Border" x:Key="Card">
             <Setter Property="Background" Value="White"/>
-            <Setter Property="Padding" Value="15"/>
+            <Setter Property="Padding" Value="15,10"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
             <Setter Property="CornerRadius" Value="7"/>
         </Style>
@@ -63,7 +63,7 @@
             </StackPanel>
         </DockPanel>
         <StackPanel DockPanel.Dock="Top">
-                <DockPanel Margin="0,0,0,10">
+                <DockPanel Margin="0,0,0,6">
                     <TextBlock DockPanel.Dock="Left" FontSize="20" FontWeight="SemiBold" Text="Crosshair"/>
                     <Button x:Name="ManageButton" DockPanel.Dock="Right" Content="프로필 관리 ▾" Click="ShowProfileActions"
                             Padding="8,2" Margin="10,0,0,0">
@@ -78,14 +78,26 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
-                    <CheckBox x:Name="AutoDetect" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
-                              Content="자동 탐지" Click="ToggleDetection" ToolTip="게임별 설정과 별도로 즉시 저장합니다."/>
-                    <TextBlock x:Name="Profile" TextAlignment="Right" Foreground="#5032AD" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="EditApplied" DockPanel.Dock="Right" Content="적용 설정 편집" Click="EditAppliedClicked"
+                            Visibility="Collapsed" ToolTip="연결된 게임이 실제 사용하는 설정으로 편집을 전환합니다."/>
+                    <TextBlock x:Name="Profile" TextAlignment="Right" Foreground="#5032AD"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                 </DockPanel>
-                <DockPanel Margin="0,0,0,12">
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock DockPanel.Dock="Left" Text="게임 관리" Width="70"/>
+                    <Button x:Name="CreateProfile" DockPanel.Dock="Right" Content="전용 설정 만들기" Click="CreateProfileClicked"
+                            ToolTip="기본 설정으로 이 게임의 전용 편집을 시작합니다. 저장 전까지 파일은 바뀌지 않습니다."/>
+                    <CheckBox x:Name="AutoDetect" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,6,0"
+                              Content="자동 탐지" Click="ToggleDetection" ToolTip="왼쪽 게임의 탐지 여부만 즉시 저장합니다."/>
+                    <ComboBox x:Name="DetectionGames" SelectionChanged="DetectionChanged" MaxDropDownHeight="340"
+                              AutomationProperties.Name="자동 탐지 및 전용 설정 관리 대상"
+                              ToolTip="실행 중이거나 등록한 게임입니다. 선택해도 연결과 편집 대상은 바뀌지 않습니다."/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock DockPanel.Dock="Left" Text="편집 대상" Width="70"/>
                     <Button x:Name="ConnectSaved" DockPanel.Dock="Right" Click="ConnectProfile" Content="연결"
                             MinWidth="68" Visibility="Collapsed" ToolTip="저장된 게임의 실행 창에 연결"/>
-                    <Button x:Name="OpenTarget" DockPanel.Dock="Right" Click="Attach" Content="편집" MinWidth="68"/>
+                    <Button x:Name="OpenTarget" DockPanel.Dock="Right" Click="Attach" Content="연결 해제" MinWidth="68"/>
                     <Button x:Name="ImportButton" DockPanel.Dock="Right" Content="설정 가져오기" Click="ImportProfile"
                             ToolTip="기본 설정이나 다른 게임에서 선택한 항목을 가져옵니다."/>
                     <Button x:Name="RefreshTargets" DockPanel.Dock="Right" Click="Reload" Content="새로 고침"/>
@@ -153,7 +165,7 @@
                                      Text="{Binding ElementName=Arm,Path=Value,Mode=TwoWay,UpdateSourceTrigger=LostFocus}"/>
                             <Slider x:Name="Arm" Minimum="1" Maximum="4096" LargeChange="10"/>
                         </DockPanel>
-                        <Separator Margin="0,6"/>
+                        <Separator Margin="0,4"/>
                         <DockPanel Margin="0,0,0,3">
                             <TextBlock Width="100" Text="십자선" FontWeight="SemiBold" Foreground="#5032AD"/>
                             <UniformGrid Rows="1" Columns="5" MaxWidth="330" HorizontalAlignment="Left">
@@ -192,14 +204,14 @@
                                        Text="{Binding ElementName=EdgeAlpha,Path=Value,StringFormat={}{0:0.##}%}"/>
                             <Slider x:Name="EdgeAlpha" Maximum="100" LargeChange="5" AutomationProperties.Name="선 외곽 농도"/>
                         </DockPanel>
-                        <Separator Margin="0,6"/>
+                        <Separator Margin="0,4"/>
                         <DockPanel Margin="0,2,0,2" ToolTip="점과 십자선 사이의 한쪽 여백">
                             <TextBlock Width="100" Text="중앙 여백" FontWeight="SemiBold" Foreground="#5032AD"/>
                             <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right"
                                        Text="{Binding ElementName=Gap,Path=Value,StringFormat={}{0:0} px}"/>
                             <Slider x:Name="Gap" AutomationProperties.Name="중앙 여백" Minimum="0" Maximum="100" LargeChange="1"/>
                         </DockPanel>
-                        <Separator Margin="0,6"/>
+                        <Separator Margin="0,4"/>
                         <DockPanel Margin="0,0,0,3">
                             <CheckBox x:Name="LinkDotColors" Content="십자선과 점 색상 통일" DockPanel.Dock="Right"
                                       Style="{StaticResource PartToggle}" Margin="12,0,0,0"

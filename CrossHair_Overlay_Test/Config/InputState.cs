@@ -35,7 +35,11 @@ namespace External_Crosshair_Overlay
 
     public sealed class InputState
     {
-        readonly OverlayConfig profile;
+        OverlayConfig profile;
+
+        // An editor can replace an equivalent snapshot while the same game is
+        // still connected. Keep physical state, toggles and pending deadlines.
+        internal void Rebind(OverlayConfig equivalent) { profile = equivalent; }
         int pressed;
         // A hold belongs to a physical button. All toggle buttons control one selection.
         public struct Entry

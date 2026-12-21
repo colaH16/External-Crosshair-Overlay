@@ -105,7 +105,7 @@ namespace External_Crosshair_Overlay
             var box = (ComboBox)sender;
             if (loading || box.SelectedIndex < 0) return;
             int index = (int)box.Tag;
-            state.CancelEntry(index);
+            if (EditingOutput) state.CancelEntry(index);
             testing?.CancelEntry(index);
             config.SetMouseAction(index, (InputAction)box.SelectedIndex);
             ShowDelay(index);

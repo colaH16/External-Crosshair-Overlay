@@ -265,10 +265,47 @@ class WindowsSmoke
         }
     }
 
+    // AC-039/043. Matching uses PID and HWND, so each simulated game needs its own window.
+    static object WindowRow(Type type, string game, Window window)
+    {
+        var row = Activator.CreateInstance(type, true);
+        type.GetProperty("Game").SetValue(row, game, null);
+        type.GetProperty("Title").SetValue(row, "Test " + game, null);
+        using (var process = System.Diagnostics.Process.GetCurrentProcess())
+            type.GetProperty("Id").SetValue(row, process.Id, null);
+        type.GetProperty("Handle").SetValue(row, new WindowInteropHelper(window).Handle, null);
+        return row;
+    }
+
+    // AC-018. Mismatched profiles block adjustment without blocking display shortcuts.
+    static void CheckMismatchedShortcuts(ECO_MainGUI main, OverlayConfig edit, OverlayConfig output)
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var apply = main.GetType().GetMethod("ApplyShortcut", flags);
+        Action<InputAction> press = key =>
+            apply.Invoke(main, new object[] { key, System.Diagnostics.Stopwatch.GetTimestamp() });
+        int editX = edit.OffsetX, outputX = output.OffsetX;
+        press(InputAction.Adjust);
+        press(InputAction.Right);
+        if ((bool)main.GetType().GetField("adjusting", flags).GetValue(main) ||
+            edit.OffsetX != editX || output.OffsetX != outputX)
+            throw new Exception("Position shortcut edited a mismatched profile");
+        var state = (InputState)main.GetType().GetField("state", flags).GetValue(main);
+        state.SyncButtons(0);
+        press(InputAction.ToggleHide);
+        if (state.Visible) throw new Exception("Profile mismatch blocked hide");
+        press(InputAction.ToggleHide);
+        if (!state.Visible) throw new Exception("Profile mismatch blocked show");
+        Console.WriteLine("PASS position blocked and visibility toggled while editing another profile");
+    }
+
     static void Profiles(ECO_MainGUI main)
     {
         var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var guest = new Window { Width = 128, Height = 128, ShowActivated = false };
+        var otherGame = new Window { Width = 128, Height = 128, ShowActivated = false };
+        var second = new Window { Width = 128, Height = 128, ShowActivated = false };
         Directory.CreateDirectory(root);
         try
         {
@@ -284,6 +321,11 @@ class WindowsSmoke
             int prompts = 0;
             prompt.SetValue(main, new Func<MessageBoxResult>(() => { prompts++; return answer; }));
             var list = (ComboBox)main.FindName("Targets");
+            var games = (ComboBox)main.FindName("DetectionGames");
+            var detect = (CheckBox)main.FindName("AutoDetect");
+            Func<OverlayConfig> edit = () => (OverlayConfig)main.GetType().GetField("config", fields).GetValue(main);
+            Func<OverlayConfig> output = () => (OverlayConfig)main.GetType().GetProperty("Output", fields).GetValue(main, null);
+            Func<bool> dirty = () => (bool)main.GetType().GetProperty("HasChanges", fields).GetValue(main, null);
             var weight = (Slider)main.FindName("Weight");
             var action = (Button)main.FindName("OpenTarget");
             Click(main, "RefreshTargets");
@@ -318,18 +360,15 @@ class WindowsSmoke
             var connect = (Button)main.FindName("ConnectSaved");
             if (connect.Visibility != Visibility.Collapsed) throw new Exception("Offline connect");
             var rowType = list.Items[1].GetType();
-            var live = Activator.CreateInstance(rowType, true);
-            rowType.GetProperty("Game").SetValue(live, "OFFLINE.EXE", null);
-            rowType.GetProperty("Title").SetValue(live, "Test window", null);
-            rowType.GetProperty("Id").SetValue(live, System.Diagnostics.Process.GetCurrentProcess().Id, null);
-            rowType.GetProperty("Handle").SetValue(live, new WindowInteropHelper(main).Handle, null);
+            guest.Show();
+            otherGame.Show();
+            var live = WindowRow(rowType, "OFFLINE.EXE", main);
+            var foreign = WindowRow(rowType, "Other.exe", otherGame);
             var rows = (System.Collections.IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(rowType));
             var windows = (System.Collections.IList)Activator.CreateInstance(rows.GetType());
             for (int i = 0; i < 3; i++) rows.Add(list.Items[i]);
             windows.Add(live);
-            var other = Activator.CreateInstance(rowType, true);
-            rowType.GetProperty("Game").SetValue(other, "Unregistered.exe", null);
-            rowType.GetProperty("Handle").SetValue(other, new IntPtr(123), null);
+            var other = WindowRow(rowType, "Unregistered.exe", guest);
             windows.Add(other);
             main.GetType().GetMethod("BindTargets", fields).Invoke(main, new object[] { rows, windows });
             if (list.Items.Count != 4 || list.Items.Groups.Count != 2 || list.Items[3] != other)
@@ -395,13 +434,14 @@ class WindowsSmoke
 
             // AC-039. Simulate foreground choices on real live HWNDs without stealing focus.
             var auto = main.GetType().GetMethod("AutoConnect", fields);
-            var chosen = new WindowInteropHelper(main).Handle;
+            var chosen = IntPtr.Zero;
             Func<IntPtr> active = () => chosen;
-            var foreign = Activator.CreateInstance(rowType, true);
-            rowType.GetProperty("Game").SetValue(foreign, "Unknown.exe", null);
-            rowType.GetProperty("Id").SetValue(foreign, System.Diagnostics.Process.GetCurrentProcess().Id, null);
-            rowType.GetProperty("Handle").SetValue(foreign, chosen, null);
-            auto.Invoke(main, new object[] { foreign, active });
+            Action<object> activate = candidate =>
+            {
+                chosen = (IntPtr)rowType.GetProperty("Handle").GetValue(candidate, null);
+                auto.Invoke(main, new object[] { candidate, active });
+            };
+            activate(other);
             if (attached.GetValue(main) != null || list.SelectedIndex != 2)
                 throw new Exception("Unregistered foreground changed selected profile");
 
@@ -410,58 +450,100 @@ class WindowsSmoke
             var length = (TextBox)main.FindName("ArmText");
             var binding = length.GetBindingExpression(TextBox.TextProperty);
             length.SetCurrentValue(TextBox.TextProperty, "173");
-            auto.Invoke(main, new object[] { live, active });
+            activate(live);
             if (!binding.IsDirty || arm.Value == 173 || length.Text != "173" ||
-                attached.GetValue(main) != null || list.SelectedIndex != 2 || prompts != 5)
+                attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2 || prompts != 5)
                 throw new Exception("Lost uncommitted length on automatic switch");
-            rowType.GetProperty("Game").SetValue(foreign, "Other.exe", null);
-            auto.Invoke(main, new object[] { foreign, active });
-            if (attached.GetValue(main) != foreign || length.Text != "173" || !binding.IsDirty)
+            activate(foreign);
+            if (attached.GetValue(main) != foreign || output().Thickness != 6 || length.Text != "173" || !binding.IsDirty)
                 throw new Exception("Same game should retain pending length");
-            Click(main, "OpenTarget"); // Both simulated games use the same test HWND.
             length.SetCurrentValue(TextBox.TextProperty, "bad");
             binding.UpdateSource();
-            auto.Invoke(main, new object[] { live, active });
+            activate(live);
             // AC-022/036. Preserve invalid text in its own preset even if lengths match.
             editor.SelectedIndex = 0;
             if (editor.SelectedIndex != 1 || weight.Value != 17)
                 throw new Exception("Invalid length crossed preset boundary");
             if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 5 ||
-                attached.GetValue(main) != null || list.SelectedIndex != 2)
-                throw new Exception("Invalid length must block switching games");
+                attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2)
+                throw new Exception("Invalid length must protect the editor while switching output");
             length.SetCurrentValue(TextBox.TextProperty, "173");
             binding.UpdateSource();
             if (arm.Value != 173 || Validation.GetHasError(length)) throw new Exception("Length correction");
             Click(main, "SaveProfile");
-            if (store.Load("Other.exe").Alternate.Length != 173) throw new Exception("Corrected length save");
+            if (store.Load("Other.exe").Alternate.Length != 173 || output().Thickness != 13 ||
+                attached.GetValue(main) != live || list.SelectedIndex != 2)
+                throw new Exception("Corrected length save changed the connected profile");
             Console.WriteLine("PASS pending length, same game, invalid input and correction");
 
             weight.Value = 18;
-            auto.Invoke(main, new object[] { live, active });
-            if (prompts != 5 || attached.GetValue(main) != null || weight.Value != 18 ||
+            activate(foreign);
+            if (attached.GetValue(main) != foreign || output().Alternate.Thickness != 18)
+                throw new Exception("Returning to the edited profile did not preview the draft");
+            activate(other);
+            if (attached.GetValue(main) != foreign || output().Alternate.Thickness != 18)
+                throw new Exception("Unregistered app interrupted the connection");
+            activate(live);
+            if (prompts != 5 || attached.GetValue(main) != live || weight.Value != 18 ||
+                output().Thickness != 13 || !saveLabel.Text.Contains("Other.exe") ||
                 store.Load("Other.exe").Alternate.Thickness != 17 || list.SelectedIndex != 2)
-                throw new Exception("Auto-connect prompted or lost pending edit");
+                throw new Exception("Auto-connect prompted, lost the draft or used the wrong output");
+            CheckMismatchedShortcuts(main, edit(), output());
             Click(main, "SaveProfile");
+            if (store.Load("Other.exe").Alternate.Thickness != 18 || store.Load("Offline.exe").Thickness != 13 ||
+                attached.GetValue(main) != live || output().Thickness != 13)
+                throw new Exception("Cross-game save wrote the active game or disconnected it");
+            Click(main, "OpenTarget");
             int probes = 0;
             Func<IntPtr> stale = () => ++probes == 1 ? chosen : IntPtr.Zero;
             auto.Invoke(main, new object[] { live, stale });
-            if (attached.GetValue(main) != null || list.SelectedIndex != 2)
+            if (probes < 2 || attached.GetValue(main) != null || list.SelectedIndex != 2)
                 throw new Exception("Stale activation attached");
-            auto.Invoke(main, new object[] { live, active });
+            activate(live);
             if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 ||
                 connect.Visibility != Visibility.Visible || prompts != 5)
                 throw new Exception("Missing auto connection to registered game");
-            Console.WriteLine("PASS automatic connection, stale focus, unregistered window and dirty profile guard");
+            list.SelectedIndex = 2;
+            if (attached.GetValue(main) != live || output().Thickness != 13 || weight.Value != 6)
+                throw new Exception("Manual editing detached or changed the active game");
+            activate(live);
+            if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 5)
+                throw new Exception("Reactivating the same HWND did not restore the clean editor");
+            Console.WriteLine("PASS automatic connection, stale focus, editor protection and same-window reactivation");
 
-            var second = new Window { Width = 128, Height = 128, ShowActivated = false };
+            // AC-039/043. Pausing discovery must not suspend following an existing
+            // connection. Exercise the real dispatcher path without taking focus.
+            var pause = main.GetType().GetField("pauseDetection", fields);
+            var probe = main.GetType().GetField("activationWindow", fields);
+            var cached = main.GetType().GetField("observedWindow", fields);
+            var originalProbe = probe.GetValue(main);
+            try
+            {
+                list.SelectedIndex = 2;
+                pause.SetValue(main, true);
+                probe.SetValue(main, active);
+                cached.SetValue(main, IntPtr.Zero);
+                activate(foreign);
+                if (attached.GetValue(main) != live || list.SelectedIndex != 2)
+                    throw new Exception("Paused detection attached a new game");
+                chosen = new WindowInteropHelper(main).Handle;
+                main.GetType().GetMethod("ObserveWindow", fields).Invoke(main, new object[] { chosen });
+                Idle();
+                if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 5)
+                    throw new Exception("Paused discovery stopped tracking the connected game");
+            }
+            finally
+            {
+                pause.SetValue(main, false);
+                probe.SetValue(main, originalProbe);
+                cached.SetValue(main, IntPtr.Zero);
+            }
+            Console.WriteLine("PASS follow existing game while automatic discovery is paused");
+
             second.Show();
-            chosen = new WindowInteropHelper(second).Handle;
-            var sibling = Activator.CreateInstance(rowType, true);
-            rowType.GetProperty("Game").SetValue(sibling, "Offline.exe", null);
-            rowType.GetProperty("Id").SetValue(sibling, System.Diagnostics.Process.GetCurrentProcess().Id, null);
-            rowType.GetProperty("Handle").SetValue(sibling, chosen, null);
+            var sibling = WindowRow(rowType, "Offline.exe", second);
             weight.Value = 15;
-            auto.Invoke(main, new object[] { sibling, active });
+            activate(sibling);
             if (attached.GetValue(main) != sibling || weight.Value != 15 || list.SelectedIndex != 1 || prompts != 5)
                 throw new Exception("Same EXE activation lost unsaved values");
             Click(main, "SaveProfile");
@@ -508,13 +590,14 @@ class WindowsSmoke
             Click(main, "SaveProfile");
             Console.WriteLine("PASS selective profile import and unsaved section reset");
             // AC-039/040. Removing an override must leave detection and the current HWND intact.
-            chosen = new WindowInteropHelper(main).Handle;
-            auto.Invoke(main, new object[] { live, active });
+            activate(live);
             main.GetType().GetMethod("RemoveOverride", fields).Invoke(main, null);
-            var detect = (CheckBox)main.FindName("AutoDetect");
-            if (detect.IsChecked != true || attached.GetValue(main) != live || list.SelectedIndex != 1 ||
+            games.SelectedItem = "Offline.exe";
+            if (games.SelectedIndex < 0 || detect.IsChecked != true || attached.GetValue(main) != live ||
+                list.SelectedIndex != 0 || edit().Game != "Default" || output().Game != "Default" ||
+                ((System.Windows.Data.CollectionViewGroup)list.Items.Groups[0]).ItemCount != 2 ||
                 store.SavedGames().Length != 1 || store.Games().Length != 2)
-                throw new Exception("Deleting the override dropped the connection or registration");
+                throw new Exception("Deleting an override must keep detection and switch to Default");
             // AC-005/026. Exercise mouse decoding directly without OS input injection.
             var raw = main.GetType().GetField("input", fields).GetValue(main);
             var dispatch = raw.GetType().GetMethod("DispatchMouse", fields);
@@ -584,25 +667,111 @@ class WindowsSmoke
             hide.SetValue(main, null);
             Console.WriteLine("PASS close to tray and manual revert keep connection and default inheritance");
             Click(main, "OpenTarget");
-            list.SelectedIndex = 0;
+            if (attached.GetValue(main) != null || list.SelectedIndex != 0)
+                throw new Exception("Disconnecting a default-only game changed editor or kept the HWND");
+
+            // AC-039/043. A registered-only game belongs in the running list, never in saved profiles.
+            rows = (System.Collections.IList)Activator.CreateInstance(rows.GetType());
+            windows = (System.Collections.IList)Activator.CreateInstance(windows.GetType());
+            rows.Add(list.Items[0]);
+            rows.Add(list.Items[1]);
+            var registration = Activator.CreateInstance(rowType, true);
+            rowType.GetProperty("Game").SetValue(registration, "Offline.exe", null);
+            rowType.GetProperty("HasProfile").SetValue(registration, false, null);
+            rowType.GetProperty("Auto").SetValue(registration, true, null);
+            rows.Add(registration);
+            windows.Add(live);
+            main.GetType().GetMethod("BindTargets", fields).Invoke(main, new object[] { rows, windows });
+            if (list.Items.Count != 3 || list.Items[2] != live || list.Items.Groups.Count != 2)
+                throw new Exception("Missing live detection-only game or duplicate saved row");
+            list.SelectedItem = live;
+            if (attached.GetValue(main) != null || !action.IsEnabled)
+                throw new Exception("Window selection must wait for the Connect button");
+            Click(main, "OpenTarget");
+            if (attached.GetValue(main) != live || list.SelectedIndex != 0 || edit().Game != "Default")
+                throw new Exception("Manual connection did not select Default");
+
+            // AC-031/039. A -> B -> A preserves the modified default and changes only the output.
             weight.Value = 8;
+            activate(foreign);
+            if (attached.GetValue(main) != foreign || output().Thickness != 6 || edit().Game != "Default" ||
+                weight.Value != 8 || prompts != 5 || store.Load("Default").Thickness != 2)
+                throw new Exception("Dedicated game replaced or saved a dirty default");
+            activate(live);
+            if (attached.GetValue(main) != live || output().Thickness != 8 || list.SelectedIndex != 0)
+                throw new Exception("Default preview did not resume on game switch");
             Click(main, "SaveProfile");
-            auto.Invoke(main, new object[] { live, active });
-            if (weight.Value != 8 || attached.GetValue(main) != live || list.SelectedIndex != 1)
-                throw new Exception("Detection did not use latest default");
+            if (store.SavedGames().Length != 1 || store.Load("Default").Thickness != 8 ||
+                attached.GetValue(main) != live || store.Load("Other.exe").Thickness != 6)
+                throw new Exception("Default save recreated the override or changed another game");
+            activate(foreign);
+            if (weight.Value != 6 || edit().Game != "Other.exe" || list.SelectedIndex != 1)
+                throw new Exception("Clean editor did not follow the dedicated profile");
+            activate(live);
+            if (weight.Value != 8 || attached.GetValue(main) != live || list.SelectedIndex != 0 ||
+                edit().Game != "Default" || output().Game != "Default" || dirty())
+                throw new Exception("Clean editor did not return to the latest default");
+            Console.WriteLine("PASS dirty and clean default across games without implicit profile creation");
+
+            // AC-025/043. Switching only the editor is not a game focus transition.
+            activate(foreign);
+            var liveState = (InputState)main.GetType().GetField("state", fields).GetValue(main);
+            liveState.Toggle();
+            liveState.ToggleAlternate();
+            list.SelectedIndex = 0;
+            if (attached.GetValue(main) != foreign || output().Game != "Other.exe" ||
+                main.GetType().GetField("state", fields).GetValue(main) != liveState ||
+                !liveState.Disabled || !liveState.AlternateActive)
+                throw new Exception("Selecting another editor reset live input");
+            Click(main, "EditApplied");
+            if (list.SelectedIndex != 1 || main.GetType().GetField("state", fields).GetValue(main) != liveState ||
+                !liveState.Disabled || !liveState.AlternateActive)
+                throw new Exception("Returning to the applied editor reset live input");
+            activate(live);
+            Console.WriteLine("PASS editor changes preserve active hide and alternate toggles");
+
+            // AC-031/036. Creation itself must be unsaved, even before changing a value.
+            games.SelectedItem = "Offline.exe";
+            if (!((Button)main.FindName("CreateProfile")).IsEnabled) throw new Exception("Cannot create override");
+            Click(main, "CreateProfile");
+            if (!dirty() || edit().Game != "Offline.exe" || weight.Value != 8 ||
+                store.SavedGames().Length != 1 || attached.GetValue(main) != live)
+                throw new Exception("Expected an unsaved explicit copy of Default");
+            Click(main, "RevertProfile");
+            if (dirty() || list.SelectedIndex != 0 || edit().Game != "Default" || output().Game != "Default" ||
+                attached.GetValue(main) != live || store.SavedGames().Length != 1)
+                throw new Exception("Reverting the draft saved an override or lost the default connection");
+            games.SelectedItem = "Offline.exe";
+            Click(main, "CreateProfile");
             weight.Value = 12;
+            if (output().Thickness != 12 || store.Load("Default").Thickness != 8 || store.SavedGames().Length != 1)
+                throw new Exception("Draft must preview on its own game without saving");
             Click(main, "SaveProfile");
+            if (dirty() || store.SavedGames().Length != 2 || store.Load("Offline.exe", true).Thickness != 12 ||
+                store.Load("Default").Thickness != 8 || attached.GetValue(main) != live || output().Thickness != 12 ||
+                store.LoadDetected("Offline.exe") == null)
+                throw new Exception("Saving the dedicated profile changed Default, detection or connection");
+
+            // AC-039/043. Managing detection must not select an editor or disconnect a game.
+            list.SelectedIndex = 0;
+            games.SelectedItem = "Other.exe";
+            games.SelectedItem = "Offline.exe";
+            if (detect.IsChecked != true || edit().Game != "Default" || output().Thickness != 12)
+                throw new Exception("Selecting a detection rule switched the editor or output");
             detect.IsChecked = false;
             detect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            list.SelectedIndex = 0;
-            auto.Invoke(main, new object[] { live, active });
+            if (store.LoadDetected("Offline.exe") != null || store.LoadDetected("Other.exe") == null ||
+                attached.GetValue(main) != live || output().Thickness != 12 || list.SelectedIndex != 0)
+                throw new Exception("Detection change affected the editor, current connection or wrong rule");
+            Click(main, "OpenTarget");
+            activate(live);
             if (attached.GetValue(main) != null || weight.Value != 8 || store.Load("Offline.exe", true).Thickness != 12)
                 throw new Exception("Disabling detection changed saved value or still auto-connected");
             // AC-039. A settings update can outlive the in-memory detection list.
             store.SetDetection("Offline.exe", true);
             Click(main, "RefreshTargets");
             store.SetDetection("Offline.exe", false);
-            auto.Invoke(main, new object[] { live, active });
+            activate(live);
             if (attached.GetValue(main) != null || weight.Value != 8 || list.SelectedIndex != 0)
                 throw new Exception("Stale detection cache bypassed current registration");
             Console.WriteLine("PASS default inheritance and independent auto detection");
@@ -640,7 +809,13 @@ class WindowsSmoke
             if (main.IsVisible || prompts != 6) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            if (second.IsVisible) second.Close();
+            otherGame.Close();
+            guest.Close();
+            Directory.Delete(root, true);
+        }
     }
 
     [STAThread]

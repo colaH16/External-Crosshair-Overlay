@@ -59,7 +59,14 @@ namespace External_Crosshair_Overlay
         readonly OverlayCrosshair overlay = new OverlayCrosshair();
         readonly DispatcherTimer tracker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         ConfigSaver store;
-        OverlayConfig config;
+        // AC-031/039. The editor owns one draft. The attached window retains a
+        // separate saved snapshot when a different profile is being edited.
+        OverlayConfig config, applied;
+        bool creating;
+        OverlayConfig Output => target == null || applied == null || SameGame(applied.Game) ||
+            (creating && SameGame(target.Game)) ? config : applied;
+        bool EditingOutput => ReferenceEquals(Output, config);
+        readonly BitmapSource[] appliedPictures = new BitmapSource[2];
         readonly BitmapSource[] pictures = new BitmapSource[2];
         bool editingAlternate;
         bool updatingTargets;
@@ -97,7 +104,7 @@ namespace External_Crosshair_Overlay
             var label = string.IsNullOrEmpty(build) || build == "local" ? "로컬 빌드" : "빌드 #" + build;
             Title += $"  v{version} · {label}";
             askBeforeLeaving = () => MessageBox.Show(this,
-                Profile.Text + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
+                ProfileName + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
                 "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
         }
 
@@ -196,7 +203,7 @@ namespace External_Crosshair_Overlay
             overlay.Close();
         }
 
-        bool HasChanges => !ColorsValid || savedSnapshot != ConfigSaver.Snapshot(config);
+        bool HasChanges => creating || !ColorsValid || savedSnapshot != ConfigSaver.Snapshot(config);
 
         // AC-039. Alt+Tab can leave the text in the editor before LostFocus
         // updates the slider. Do not commit or discard it on activation.
@@ -289,10 +296,20 @@ namespace External_Crosshair_Overlay
             detectionTargets.Clear();
             foreach (var row in gameRows.Values)
                 if (row.Auto) detectionTargets.Add(row.Game);
+            // A detection rule with no saved profile is not an editor.
+            list.RemoveAll(x => !x.HasProfile);
+            var selectedGame = DetectionGames.SelectedItem as string;
+            var names = gameRows.Keys.Concat(windows.Select(w => w.Game))
+                .Concat(target == null ? new string[0] : new[] { target.Game })
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(detectionTargets.Contains)
+                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+            DetectionGames.ItemsSource = names;
+            SelectManagedGame(selectedGame ?? target?.Game ?? config.Game);
+            if (DetectionGames.SelectedIndex < 0 && names.Length > 0) DetectionGames.SelectedIndex = 0;
             foreach (var window in windows)
             {
                 Target profile;
-                if (gameRows.TryGetValue(window.Game, out profile)) profile.AddCandidate(window);
+                if (gameRows.TryGetValue(window.Game, out profile) && profile.HasProfile) profile.AddCandidate(window);
                 else list.Add(window);
             }
             var view = new ListCollectionView(list);
@@ -308,12 +325,10 @@ namespace External_Crosshair_Overlay
         {
             var view = (ListCollectionView)Targets.ItemsSource;
             var rows = (List<Target>)view.SourceCollection;
-            bool changed = rows.RemoveAll(x => x.Temporary && (!SameGame(x.Game) || target != null)) > 0;
-            var current = rows.FirstOrDefault(x => target != null
-                ? x.Matches(target) || (!x.IsWindow && SameGame(x.Game))
-                : !x.IsWindow && SameGame(x.Game));
-            // A game can close before its first save. Keep that editor selectable until we leave it.
-            if (current == null && target == null)
+            bool changed = rows.RemoveAll(x => x.Temporary && !SameGame(x.Game)) > 0;
+            var current = rows.FirstOrDefault(x => !x.IsWindow && SameGame(x.Game));
+            // New dedicated drafts have no saved row yet.
+            if (current == null)
             {
                 current = new Target { Game = config.Game, Title = config.Game + "  ·  미저장", Temporary = true };
                 rows.Insert(1, current);
@@ -335,6 +350,7 @@ namespace External_Crosshair_Overlay
         {
             if (updatingTargets || config == null) return;
             var item = Targets.SelectedItem as Target;
+            if (item != null && item.IsWindow) SelectManagedGame(item.Game);
             if (item != null && !item.IsWindow && !SameGame(item.Game))
             {
                 // Open handles Save/Discard/Cancel and restores the selection on failure.
@@ -348,7 +364,7 @@ namespace External_Crosshair_Overlay
         {
             var item = Targets.SelectedItem as Target;
             // An unregistered window needs an explicit connection before it can be edited.
-            bool pending = item != null && item.IsWindow && !item.Matches(target);
+            bool pending = item != null && item.IsWindow;
             Pages.IsEnabled = SaveProfile.IsEnabled = ManageButton.IsEnabled = !pending;
             RevertProfile.IsEnabled = !pending;
             ImportButton.IsEnabled = !pending && (!SameGame("Default") || gameRows.Values.Any(row => row.HasProfile));
@@ -356,21 +372,27 @@ namespace External_Crosshair_Overlay
             ((MenuItem)actions[1]).IsEnabled = config.Alternate != null;
             Target current;
             bool known = gameRows.TryGetValue(config.Game, out current);
-            ((MenuItem)actions[actions.Count - 1]).IsEnabled = known && current.HasProfile;
-            AutoDetect.Visibility = SameGame("Default") ? Visibility.Collapsed : Visibility.Visible;
-            AutoDetect.IsEnabled = !pending;
-            AutoDetect.IsChecked = known && current.Auto;
-            if (!SameGame("Default"))
-                Profile.Text = config.Game + (known && !current.HasProfile ? " · 기본값" : "") +
-                    (target == null ? "  ·  편집" : "  ·  연결됨");
+            ((MenuItem)actions[actions.Count - 1]).IsEnabled = !creating && known && current.HasProfile;
+            UpdateDetection();
+            UpdateProfileLabels();
             SaveProfile.ToolTip = pending ? "먼저 선택한 창에 연결하세요." : SaveLabel.Text;
             ConnectSaved.Visibility = item != null && item.Windows.Count != 0
                 ? Visibility.Visible : Visibility.Collapsed;
             bool window = item != null && item.IsWindow;
             OpenTarget.IsEnabled = item != null && (window || target != null);
-            OpenTarget.Content = window ? "연결" : target == null ? "편집 중" : "편집";
-            OpenTarget.ToolTip = window ? "이 창에 연결해 설정을 편집합니다." :
+            OpenTarget.Content = window ? "연결" : target == null ? "편집 중" : "연결 해제";
+            OpenTarget.Visibility = !window && target == null ? Visibility.Collapsed : Visibility.Visible;
+            OpenTarget.ToolTip = window ? "이 창에 연결합니다." :
                 target == null ? "선택한 설정을 편집 중입니다." : "연결을 해제하고 편집만 합니다.";
+        }
+
+        void UpdateProfileLabels()
+        {
+            var source = Output.Game == "Default" ? "기본 설정" : Output.Game;
+            var label = target == null ? "미연결" : "연결 " + target.Game + "  ·  적용 " + source;
+            Profile.Text = label + "  ·  편집 " + ProfileName + (creating ? " (새 전용)" : "");
+            EditApplied.Visibility = EditingOutput ? Visibility.Collapsed : Visibility.Visible;
+            SaveLabel.Text = ProfileName + (creating ? " 전용 설정 저장" : " 저장");
         }
 
         void ConnectProfile(object sender, RoutedEventArgs e)
@@ -379,7 +401,7 @@ namespace External_Crosshair_Overlay
             if (profile == null || profile.Windows.Count == 0) return;
             if (profile.Windows.Count == 1)
             {
-                Open(profile.Windows[0], true);
+                Open(profile.Windows[0]);
                 return;
             }
             // No implicit first choice. Closing the menu has no effect on the editor.
@@ -388,83 +410,111 @@ namespace External_Crosshair_Overlay
             foreach (var candidate in profile.Windows)
             {
                 var entry = new MenuItem { Header = new TextBlock { Text = candidate.Title } };
-                entry.Click += (s, args) => Open(candidate, true);
+                entry.Click += (s, args) => Open(candidate);
                 menu.Items.Add(entry);
             }
             menu.IsOpen = true;
         }
 
-        void Attach(object sender, RoutedEventArgs e) => Open(Targets.SelectedItem as Target);
+        void Attach(object sender, RoutedEventArgs e)
+        {
+            var item = Targets.SelectedItem as Target;
+            if (item != null && item.IsWindow) { Open(item); return; }
+            if (target == null) return;
+            Disconnect();
+            SelectCurrent();
+            Status.Text = "게임 연결을 해제했습니다.";
+        }
 
-        void Open(Target item, bool saved = false, Func<IntPtr> activeWindow = null)
+        void Disconnect()
+        {
+            target = null;
+            applied = null;
+            SetConnection(true);
+            ApplyOutput();
+            UpdateVisibility();
+            overlay.Track(IntPtr.Zero, Output.Reach);
+        }
+
+        void EditAppliedClicked(object sender, RoutedEventArgs e)
+        {
+            if (target != null && !EditingOutput)
+                EditProfile(Output.Game);
+        }
+
+        // A manual profile selection never changes the connected HWND.
+        void EditProfile(string game, bool create = false)
+        {
+            if (!create && SameGame(game)) { SelectCurrent(); return; }
+            if (!CanLeaveProfile()) { SelectCurrent(); return; }
+            try
+            {
+                var next = store.LoadImportSource(create ? "Default" : game);
+                if (create) next.Game = game;
+                LoadProfile(next, false, create);
+                Status.Text = create ? game + " 전용 설정 편집 중  ·  저장하면 생성됩니다." :
+                    ProfileName + " 편집 중";
+            }
+            catch (Exception ex) { Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message; }
+            SelectCurrent();
+        }
+
+        void Open(Target item, Func<IntPtr> activeWindow = null)
         {
             if (item == null) return;
-            bool same = SameGame(item.Game);
-            if (same && target != null && item.Handle == target.Handle && item.Id == target.Id && item.Alive)
-                return;
-            if (item.IsWindow && !item.Alive)
-            {
-                Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
-                SelectCurrent();
-                return;
-            }
+            if (!item.IsWindow) { EditProfile(item.Game); return; }
             bool automatic = activeWindow != null;
-            if (!same && automatic && (PendingLength || HasChanges))
-            {
-                Status.Text = item.Game + " 자동 연결 보류  ·  " + (PendingLength
-                    ? "선 길이를 확인하고 Tab을 누른 뒤 저장하세요."
-                    : Profile.Text + " 변경 사항을 먼저 저장하세요.");
-                return;
-            }
-            if (!same && !automatic && !CanLeaveProfile())
-            {
-                SelectCurrent();
-                return;
-            }
-            OverlayConfig next = config;
-            if (automatic || !same)
-            {
-                try
-                {
-                    if (automatic)
-                    {
-                        var detected = store.LoadDetected(item.Game);
-                        if (detected == null) return;
-                        if (!same) next = detected;
-                    }
-                    else next = store.Load(item.Game, saved || !item.IsWindow && item.Game != "Default");
-                }
-                catch (Exception ex)
-                {
-                    Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
-                    Status.ToolTip = Status.Text;
-                    SelectCurrent();
-                    return;
-                }
-            }
-            // The window may have closed during a save prompt.
-            if (item.IsWindow && !item.Alive)
+            if (!item.Alive)
             {
                 Status.Text = "게임이 종료되었습니다. 목록을 새로 고쳐 주세요.";
                 SelectCurrent();
                 return;
             }
-            // Loading the profile may have outlived the activation that requested it.
-            if (automatic && activeWindow() != item.Handle) return;
-            target = item.IsWindow ? item : null;
-            if (!same) LoadProfile(next, automatic);
+
+            OverlayConfig source;
+            try
+            {
+                source = store.LoadApplied(item.Game, automatic);
+                if (source == null) return;
+            }
+            catch (Exception ex)
+            {
+                Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
+                SelectCurrent();
+                return;
+            }
+            if (!item.Alive || (automatic && activeWindow() != item.Handle))
+            {
+                SelectCurrent();
+                return;
+            }
+
+            bool follow = !PendingLength && !HasChanges;
+            var baseline = follow ? ConfigSaver.Snapshot(source) : null;
+            bool loadEditor = follow && (!SameGame(source.Game) || savedSnapshot != baseline);
+            bool differentWindow = !item.Matches(target);
+            target = item;
+            applied = source;
+            if (loadEditor)
+            {
+                // Never let the live editor mutate the fallback snapshot.
+                LoadProfile(ConfigSaver.RestoreSnapshot(baseline), true, false, true);
+            }
             else
             {
-                SetConnection();
+                SetConnection(differentWindow);
                 ApplyOutput();
                 UpdateOffsets();
                 UpdateVisibility();
                 Track();
+                Status.Text = EditingOutput ? "게임 창에 연결했습니다." :
+                    "미저장 편집 유지  ·  게임에는 저장된 설정을 적용합니다. 위치 조정은 적용 설정을 편집할 때 가능합니다.";
             }
-            if (automatic && target != null)
+
+            Target row;
+            if (automatic && target != null && gameRows.TryGetValue(item.Game, out row) && row.HasProfile)
             {
                 // The process may have launched since the last manual refresh.
-                var row = gameRows[item.Game];
                 row.Windows.RemoveAll(x => !x.Alive);
                 if (!row.Windows.Any(x => x.Matches(item)))
                 {
@@ -474,30 +524,50 @@ namespace External_Crosshair_Overlay
                     finally { updatingTargets = false; }
                 }
             }
+            SelectManagedGame(item.Game);
             SelectCurrent();
         }
 
-        void SetConnection()
+        OverlayConfig boundOutput;
+
+        void SetConnection(bool force = false)
         {
-            focused = target != null && GetForegroundWindow() == target.Handle;
-            state = new InputState(config);
-            bindings = new ShortcutBindings(config.Shortcuts);
-            SetTestMode(false);
-            ResetInput();
-            SetIdleHidden(false);
-            SaveLabel.Text = (config.Game == "Default" ? "기본 설정" : config.Game) + " 저장";
-            Profile.Text = config.Game == "Default" ? "기본 설정" :
-                config.Game + (target == null ? "  ·  편집" : "  ·  연결됨");
-            Status.Text = target != null ? "게임 창에 연결했습니다." :
-                config.Game == "Default" ? "새 게임은 기본 설정을 사용합니다." : "게임 실행 없이 설정을 편집합니다.";
+            if (target == null) applied = null;
+            var output = Output;
+            if (force || !ReferenceEquals(boundOutput, output))
+            {
+                // Changing only the editor must not simulate a focus change.
+                // Compare on profile transitions, never in the raw input handler.
+                bool sameSource = !force && target != null && boundOutput != null &&
+                    ConfigSaver.Snapshot(boundOutput) == ConfigSaver.Snapshot(output);
+                boundOutput = output;
+                if (sameSource)
+                {
+                    state.Rebind(output);
+                    if (!EditingOutput) adjusting = false;
+                }
+                else
+                {
+                    focused = target != null && GetForegroundWindow() == target.Handle;
+                    state = new InputState(output);
+                    bindings = new ShortcutBindings(output.Shortcuts);
+                    SetTestMode(false);
+                    ResetInput();
+                    SetIdleHidden(false);
+                }
+                appliedPictures[0] = EditingOutput ? null : ReadImage(output.Image, true);
+                appliedPictures[1] = EditingOutput || !output.UseAlternate ? null : ReadImage(output.Alternate?.Image, true);
+            }
+            UpdateProfileLabels();
         }
 
-        void LoadProfile(OverlayConfig value, bool automatic = false)
+        void LoadProfile(OverlayConfig value, bool automatic = false, bool create = false, bool reconnect = false)
         {
             loading = true;
             config = value;
-            SetConnection();
-            string status = Status.Text;
+            creating = create;
+            SetConnection(reconnect);
+            string status = target == null ? ProfileName + " 편집 중" : "게임 창에 연결했습니다.";
             editingAlternate = false;
             HideUnfocused.IsChecked = config.HideWhenUnfocused;
             EnableAlternate.IsChecked = config.UseAlternate;
@@ -508,7 +578,7 @@ namespace External_Crosshair_Overlay
             pictures[1] = value.UseAlternate ? ReadImage(value.Alternate?.Image, automatic) : null;
             if (automatic && ((pictures[0] == null && !string.IsNullOrWhiteSpace(value.Image)) ||
                 (value.UseAlternate && pictures[1] == null && !string.IsNullOrWhiteSpace(value.Alternate?.Image))))
-                status = value.Game + " 연결됨  ·  이미지 읽기 실패, 기본 도형을 사용합니다.";
+                status = ProfileName + "  ·  이미지 읽기 실패, 기본 도형을 사용합니다.";
             LoadStyle(value);
             // A discarded invalid edit may survive if both profiles have the same
             // slider value. Same-game attach/detach never reloads the profile.
@@ -543,8 +613,11 @@ namespace External_Crosshair_Overlay
                 else
                 {
                     config.UseAlternate = false;
-                    state.ResetAlternate();
-                    entryTimer.Stop();
+                    if (EditingOutput)
+                    {
+                        state.ResetAlternate();
+                        entryTimer.Stop();
+                    }
                 }
                 LoadMouseRows();
                 EditorChoice.IsEnabled = config.UseAlternate;
@@ -593,7 +666,7 @@ namespace External_Crosshair_Overlay
         {
             entryTimer.Stop();
             state.Resume(RawInput.CurrentButtons());
-            bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
+            bindings.SyncHeld(Output.Shortcuts, RawInput.IsDown);
             adjusting = false;
         }
 
@@ -607,7 +680,7 @@ namespace External_Crosshair_Overlay
         // window on the dispatcher, outside both WM_INPUT and the native callback.
         void ObserveWindow(IntPtr hwnd)
         {
-            if (pauseDetection || profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
+            if (profileDialog || !tracker.IsEnabled || hwnd == observedWindow) return;
             // Only cache a completed lookup. Hidden startup windows and transient
             // failures must be eligible on the next tracking tick, even at the same HWND.
             observedWindow = IntPtr.Zero;
@@ -616,13 +689,26 @@ namespace External_Crosshair_Overlay
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 activationQueued = false;
-                if (pauseDetection || profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+                if (profileDialog || !tracker.IsEnabled || loading || !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
                 IntPtr current = activationWindow();
                 if (current == IntPtr.Zero || !IsWindowVisible(current)) return;
                 int pid, self;
                 GetWindowThreadProcessId(new WindowInteropHelper(this).Handle, out self);
                 if (GetWindowThreadProcessId(current, out pid) == 0) return;
-                if (pid == self || detectionTargets.Count == 0 || (current == target?.Handle && pid == target.Id))
+                // Resuming a manually connected game also follows its real profile.
+                // This is not a new attachment and never enables detection.
+                if (current == target?.Handle && pid == target.Id)
+                {
+                    observedWindow = current;
+                    if (!EditingOutput && !PendingLength && !HasChanges &&
+                        activationWindow() == current && target.Alive)
+                    {
+                        LoadProfile(ConfigSaver.RestoreSnapshot(ConfigSaver.Snapshot(applied)), true);
+                        SelectCurrent();
+                    }
+                    return;
+                }
+                if (pauseDetection || pid == self || detectionTargets.Count == 0)
                 {
                     observedWindow = current;
                     return;
@@ -646,9 +732,9 @@ namespace External_Crosshair_Overlay
 
         void AutoConnect(Target candidate, Func<IntPtr> activeWindow)
         {
-            if (!detectionTargets.Contains(candidate.Game) || candidate.Matches(target) ||
+            if (pauseDetection || !detectionTargets.Contains(candidate.Game) || (candidate.Matches(target) && EditingOutput) ||
                 candidate.Handle != activeWindow() || !candidate.Alive) return;
-            Open(candidate, true, activeWindow);
+            Open(candidate, activeWindow);
         }
 
         void ForegroundChanged(IntPtr hwnd)
@@ -661,7 +747,7 @@ namespace External_Crosshair_Overlay
             {
                 ResetInput();
                 ApplyOutput();
-                overlay.Track(target.Handle, config.Style(state.AlternateActive).Reach);
+                overlay.Track(target.Handle, Output.Style(state.AlternateActive).Reach);
             }
             else
             {
@@ -682,7 +768,7 @@ namespace External_Crosshair_Overlay
             }
             if (target == null || config == null) return;
             ForegroundChanged(GetForegroundWindow());
-            bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
+            bindings.SyncHeld(Output.Shortcuts, RawInput.IsDown);
             state.SyncButtons(RawInput.CurrentButtons(), focused);
             ScheduleEntry();
             ApplyOutput();
@@ -698,9 +784,7 @@ namespace External_Crosshair_Overlay
                 // Only unregistered windows can be selected without opening an editor.
                 // A different saved row may be transient during the save prompt.
                 bool restoreCandidate = selected != null && selected.IsWindow && !selected.Matches(target);
-                target = null;
-                SetTestMode(false);
-                Profile.Text = config.Game + "  ·  연결 종료";
+                Disconnect();
                 Reload(null, null);
                 if (restoreCandidate)
                 {
@@ -711,7 +795,7 @@ namespace External_Crosshair_Overlay
                 Status.Text = "게임이 종료되었습니다. 현재 설정은 저장할 수 있습니다.";
             }
             if (target != null) ForegroundChanged(GetForegroundWindow());
-            overlay.Track(target?.Handle ?? IntPtr.Zero, config.Style(state.AlternateActive).Reach);
+            overlay.Track(target?.Handle ?? IntPtr.Zero, Output.Style(state.AlternateActive).Reach);
         }
 
         void SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => Apply();
@@ -809,7 +893,7 @@ namespace External_Crosshair_Overlay
             {
                 if (PendingLength || HasChanges)
                 {
-                    var restored = ConfigSaver.RestoreSnapshot(savedSnapshot);
+                    var restored = creating ? store.Load("Default") : ConfigSaver.RestoreSnapshot(savedSnapshot);
                     LoadProfile(restored, true);
                     SelectCurrent();
                 }
@@ -847,9 +931,12 @@ namespace External_Crosshair_Overlay
             }
             try
             {
-                store.Save(config);
+                store.SaveEditor(config, creating);
                 savedSnapshot = ConfigSaver.Snapshot(config);
-                Status.Text = "저장 완료  ·  " + config.Game;
+                if (target != null && EditingOutput)
+                    applied = ConfigSaver.RestoreSnapshot(savedSnapshot);
+                creating = false;
+                Status.Text = "저장 완료  ·  " + ProfileName;
                 Reload(null, null);
                 return true;
             }
@@ -906,7 +993,9 @@ namespace External_Crosshair_Overlay
         void ApplyOutput()
         {
             bool alternate = state.AlternateActive;
-            overlay.Sight.Apply(config.Style(alternate), pictures[alternate ? 1 : 0], false, config);
+            var output = Output;
+            var images = EditingOutput ? pictures : appliedPictures;
+            overlay.Sight.Apply(output.Style(alternate), images[alternate ? 1 : 0], false, output);
         }
 
         // AC-046. Use a one-shot dispatcher wake-up, independent of window tracking.
@@ -1022,7 +1111,7 @@ namespace External_Crosshair_Overlay
 
         void UpdateVisibility()
         {
-            bool visible = !idleHidden && !overlayHiddenByTray && state.Visible && (focused || !config.HideWhenUnfocused);
+            bool visible = !idleHidden && !overlayHiddenByTray && state.Visible && (focused || !Output.HideWhenUnfocused);
             overlay.Sight.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
             overlay.Adjust.Visibility = adjusting && visible ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -1055,7 +1144,7 @@ namespace External_Crosshair_Overlay
                 UpdateVisibility();
                 if (visible != state.Visible) RecordChange(start);
             }
-            else if (action == InputAction.ToggleAlternate && config.UseAlternate)
+            else if (action == InputAction.ToggleAlternate && Output.UseAlternate)
             {
                 bool previous = state.AlternateActive;
                 state.ToggleAlternate();
@@ -1067,11 +1156,16 @@ namespace External_Crosshair_Overlay
             }
             else if (action == InputAction.Adjust)
             {
+                if (!EditingOutput)
+                {
+                    Status.Text = "편집 대상과 적용 설정이 다릅니다. ‘적용 설정 편집’을 눌러 위치를 조정하세요.";
+                    return;
+                }
                 adjusting = !adjusting;
                 UpdateVisibility();
                 if (visible) RecordChange(start);
             }
-            else if (adjusting)
+            else if (adjusting && EditingOutput)
             {
                 int x = config.OffsetX, y = config.OffsetY;
                 switch (action)

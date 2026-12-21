@@ -100,13 +100,13 @@ namespace External_Crosshair_Overlay
 
         void RefreshEditor(SettingSections sections)
         {
-            if ((sections & (SettingSections.Mouse | SettingSections.Alternate)) != 0)
+            if (EditingOutput && (sections & (SettingSections.Mouse | SettingSections.Alternate)) != 0)
             {
                 entryTimer.Stop();
                 state.ResetAlternate();
                 testing?.ResetAlternate();
             }
-            if ((sections & SettingSections.Keyboard) != 0)
+            if (EditingOutput && (sections & SettingSections.Keyboard) != 0)
             {
                 bindings = new ShortcutBindings(config.Shortcuts);
                 bindings.SyncHeld(config.Shortcuts, RawInput.IsDown);
@@ -169,14 +169,40 @@ namespace External_Crosshair_Overlay
             Status.Text = ProfileName + "  ·  초기화한 설정을 확인하고 저장하세요.";
         }
 
+        void SelectManagedGame(string game)
+        {
+            DetectionGames.SelectedItem = DetectionGames.Items.Cast<string>().FirstOrDefault(
+                name => string.Equals(name, game, StringComparison.OrdinalIgnoreCase));
+        }
+
+        void DetectionChanged(object sender, SelectionChangedEventArgs e) => UpdateDetection();
+
+        void UpdateDetection()
+        {
+            var game = DetectionGames.SelectedItem as string;
+            AutoDetect.IsEnabled = game != null;
+            AutoDetect.IsChecked = game != null && detectionTargets.Contains(game);
+            Target row;
+            CreateProfile.IsEnabled = game != null && !(creating && SameGame(game)) &&
+                (!gameRows.TryGetValue(game, out row) || !row.HasProfile);
+        }
+
+        void CreateProfileClicked(object sender, RoutedEventArgs e)
+        {
+            var game = DetectionGames.SelectedItem as string;
+            if (game != null && CreateProfile.IsEnabled) EditProfile(game, true);
+        }
+
         void ToggleDetection(object sender, RoutedEventArgs e)
         {
-            if (!AutoDetect.IsEnabled || SameGame("Default")) return;
+            var game = DetectionGames.SelectedItem as string;
+            if (!AutoDetect.IsEnabled || game == null) return;
             try
             {
-                store.SetDetection(config.Game, AutoDetect.IsChecked == true);
+                bool enabled = AutoDetect.IsChecked == true;
+                store.SetDetection(game, enabled);
                 Reload(null, null);
-                Status.Text = config.Game + (AutoDetect.IsChecked == true ? " 자동 탐지 켜짐" : " 자동 탐지 꺼짐");
+                Status.Text = game + (enabled ? " 자동 탐지 켜짐" : " 자동 탐지 꺼짐");
             }
             catch (Exception ex)
             {
@@ -188,7 +214,7 @@ namespace External_Crosshair_Overlay
         void DeleteProfile(object sender, RoutedEventArgs e)
         {
             Target row;
-            if (!SaveProfile.IsEnabled || !gameRows.TryGetValue(config.Game, out row) || !row.HasProfile) return;
+            if (creating || !SaveProfile.IsEnabled || !gameRows.TryGetValue(config.Game, out row) || !row.HasProfile) return;
             string effect = row.Auto ? "자동 탐지는 계속 사용합니다." : "자동 탐지는 꺼진 상태로 유지됩니다.";
             if (MessageBox.Show(this, config.Game + "의 전용 설정과 미저장 편집을 모두 지우고 기본 설정을 따를까요?\n" + effect,
                 "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
@@ -199,11 +225,13 @@ namespace External_Crosshair_Overlay
         void RemoveOverride()
         {
             var defaults = store.Load("Default");
-            defaults.Game = config.Game;
-            store.DeleteGame(config.Game);
+            string game = config.Game;
+            store.DeleteGame(game);
+            if (target != null && SameGame(target.Game))
+                applied = ConfigSaver.RestoreSnapshot(ConfigSaver.Snapshot(defaults));
             LoadProfile(defaults);
             Reload(null, null);
-            Status.Text = config.Game + "  ·  기본 설정 사용 중. 저장하면 게임 전용 설정이 생깁니다.";
+            Status.Text = game + "  ·  기본 설정을 사용합니다. 기본 설정 저장은 다른 기본값 사용 게임에도 반영됩니다.";
         }
 
         void StorageMenu(object sender, RoutedEventArgs e)

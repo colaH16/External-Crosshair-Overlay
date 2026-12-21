@@ -74,7 +74,7 @@ namespace External_Crosshair_Overlay
                 Preview.Apply(Editing, picture, true);
                 PreviewTitle.Text = editingAlternate ? "미리보기  ·  보조" : "미리보기  ·  기본";
                 TestStatus.Text = target == null ? "입력 시험을 켜고 마우스 버튼을 눌러 보세요." :
-                    "연결 중입니다. 게임 없이 시험하려면 저장된 게임의 편집을 선택하세요.";
+                    "연결 중입니다. 게임 없이 시험하려면 연결 해제를 누르세요.";
             }
             RefreshStats(null, null);
         }
