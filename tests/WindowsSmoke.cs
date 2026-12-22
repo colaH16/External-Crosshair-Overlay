@@ -53,6 +53,32 @@ class WindowsSmoke
                 root.Width = clientWidth;
                 root.Height = clientWidth == 578 ? 492 : 910;
                 main.UpdateLayout();
+                if (clientWidth == 578)
+                {
+                    var preview = (Reticle)main.FindName("Preview");
+                    var configField = typeof(Reticle).GetField("config",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    var original = (SightStyle)configField.GetValue(preview);
+                    try
+                    {
+                        preview.Apply(new SightStyle { DotSize = 32, Gap = 100 }, true);
+                        main.UpdateLayout();
+                        var dpi = VisualTreeHelper.GetDpi(preview);
+                        int w = (int)Math.Round(preview.ActualWidth * dpi.DpiScaleX);
+                        int h = (int)Math.Round(preview.ActualHeight * dpi.DpiScaleY);
+                        if (w < 242 || h < 242 || pages.ActualWidth < 220)
+                            throw new Exception("Compact preview or editor clipped: " + preview.RenderSize);
+                        var image = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                        image.Render(preview);
+                        var px = new int[w * h];
+                        image.CopyPixels(px, w * 4, 0);
+                        int center = h / 2 * w + w / 2;
+                        if (px[center - 120*w] == 0 || px[center + 120*w] == 0 || px[center + 80*w] != 0)
+                            throw new Exception("Maximum gap clipped by save failure");
+                        Console.WriteLine("PASS compact save failure and maximum gap with both vertical arms");
+                    }
+                    finally { preview.Apply(original, true); }
+                }
                 var top = banner.TranslatePoint(new Point(), root);
                 var button = save.TranslatePoint(new Point(), root);
                 double gap = button.Y - top.Y - banner.ActualHeight;
@@ -400,6 +426,39 @@ class WindowsSmoke
                 throw new Exception("Same game or refresh lost edits");
             Console.WriteLine("PASS saved games first and offline editing without attachment");
 
+            // AC-039. Retry the list independently of foreground changes and Open retries.
+            var reloadDue = main.GetType().GetField("reloadDue", fields);
+            var retryReload = main.GetType().GetMethod("RetryReload", fields);
+            var observed = main.GetType().GetField("observedWindow", fields);
+            var registrations = (System.Collections.Generic.HashSet<string>)
+                main.GetType().GetField("detectionTargets", fields).GetValue(main);
+            var originalRows = list.ItemsSource;
+            using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Click(main, "RefreshTargets");
+                for (int i = 0; i < 7; ++i)
+                {
+                    if ((long)reloadDue.GetValue(main) == 0 || list.ItemsSource != originalRows ||
+                        !registrations.Contains("Offline.exe") || weight.Value != 13)
+                        throw new Exception("Locked refresh erased registrations, draft or retry");
+                    reloadDue.SetValue(main, 1L);
+                    retryReload.Invoke(main, null);
+                }
+            }
+            store.SetDetection("Other.exe", false);
+            store.SetDetection("New.exe", true);
+            observed.SetValue(main, new WindowInteropHelper(main).Handle);
+            reloadDue.SetValue(main, 1L);
+            retryReload.Invoke(main, null);
+            if ((long)reloadDue.GetValue(main) != 0 || (IntPtr)observed.GetValue(main) != IntPtr.Zero ||
+                registrations.Contains("Other.exe") || !registrations.Contains("New.exe") ||
+                weight.Value != 13 || list.SelectedIndex != 1 || prompts != 1)
+                throw new Exception("List retry failed to restore the current registrations or draft");
+            store.SetDetection("New.exe", false);
+            store.SetDetection("Other.exe", true);
+            Click(main, "RefreshTargets");
+            Console.WriteLine("PASS locked list retains draft and reloads latest registrations for same HWND");
+
             // AC-043: one saved row offers edit and connect for the same real HWND.
             var profile = list.Items[1];
             var connect = (Button)main.FindName("ConnectSaved");
@@ -471,6 +530,34 @@ class WindowsSmoke
                 !dirty() || weight.Value != 13 || list.SelectedIndex != 1 || originalFile != File.ReadAllText(store.FilePath))
                 throw new Exception("Locked file must retain the draft and identify the file in use");
             Console.WriteLine("PASS locked file error, original and draft");
+            var backupPath = store.FilePath + ".bak";
+            var previousBackup = File.ReadAllBytes(backupPath);
+            string future = "<ArrayOfOverlayConfig schemaVersion='2'/>";
+            File.WriteAllText(backupPath, future);
+            failure = null;
+            report.SetValue(main, new Action<string>(message => failure = message));
+            try { Click(main, "SaveProfile"); }
+            finally { report.SetValue(main, originalReport); }
+            if (!failureDetail().Contains(".bak") || failure == null || !failure.Contains(store.FilePath) ||
+                File.ReadAllText(backupPath) != future || File.ReadAllText(store.FilePath) != originalFile ||
+                !dirty() || weight.Value != 13)
+                throw new Exception("Newer backup lost or save advice missing");
+            File.WriteAllBytes(backupPath, previousBackup);
+            Console.WriteLine("PASS newer backup blocks editor save with advice and retains both files and draft");
+            var deleted = store.Load("Offline.exe", true);
+            store.DeleteGame("Offline.exe");
+            string afterDelete = File.ReadAllText(store.FilePath);
+            failure = null;
+            report.SetValue(main, new Action<string>(message => failure = message));
+            try { Click(main, "SaveProfile"); }
+            finally { report.SetValue(main, originalReport); }
+            string conflict = failureDetail();
+            if (!conflict.Contains("\uC0AD\uC81C") || !conflict.Contains("\uBAA9\uB85D") ||
+                failure == null || !failure.Contains(store.FilePath) || !dirty() ||
+                weight.Value != 13 || File.ReadAllText(store.FilePath) != afterDelete)
+                throw new Exception("Deleted game missing from banner or silently recreated");
+            store.SaveEditor(deleted, true);
+            Console.WriteLine("PASS external deletion preserves draft and explains recovery at Save");
             list.SelectedIndex = 2;
             if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
                 store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
@@ -778,7 +865,31 @@ class WindowsSmoke
             keyHandler.Invoke(main, new object[] { 75, false, System.Diagnostics.Stopwatch.GetTimestamp() });
             if (batch.Count != samples + 2 || reticle.Visibility != Visibility.Visible)
                 throw new Exception("Key wake did not record a single visible change");
+            var processGame = main.GetType().GetMethod("ProcessGameButtons", fields);
+            var refreshSight = main.GetType().GetMethod("UpdateVisibility", fields);
+            var previousRight = output().RightAction;
+            bool previousHide = output().HideWhenUnfocused;
+            focus.SetValue(main, false);
+            output().RightAction = InputAction.HoldHide;
+            int initialSamples = batch.Count;
+            foreach (bool hidden in new[] { true, false })
+            {
+                output().HideWhenUnfocused = hidden;
+                activeInput.Resume(4);
+                refreshSight.Invoke(main, null);
+                if (reticle.Visibility != Visibility.Hidden) throw new Exception("Hold did not hide");
+                foreach (int flags in new[] { 8, 8, 4 })
+                    processGame.Invoke(main, new object[] { flags, System.Diagnostics.Stopwatch.GetTimestamp() });
+                if (batch.Count != initialSamples + (hidden ? 0 : 1) ||
+                    reticle.Visibility != (hidden ? Visibility.Hidden : Visibility.Visible) ||
+                    activeInput.IsPressed(1))
+                    throw new Exception("Unfocused release, duplicate or masked change miscounted");
+            }
+            output().RightAction = previousRight;
+            output().HideWhenUnfocused = previousHide;
             focus.SetValue(main, priorFocus);
+            refreshSight.Invoke(main, null);
+            Console.WriteLine("PASS unfocused release counts one visible change and no masked changes");
             Console.WriteLine("PASS movement, wheel, keyboard idle wake and tray statistics gate");
             // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
             var hide = main.GetType().GetField("hideToTray", fields);

@@ -327,7 +327,7 @@
             </ScrollViewer>
           </TabItem>
           <TabItem Header="일반">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="GeneralScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
                 <Border Style="{StaticResource Card}">
                   <StackPanel>

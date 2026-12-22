@@ -409,6 +409,105 @@ class Checks
             "malformed XML reported without replacing the original or draft");
     }
 
+    static void CheckRotation(string root)
+    {
+        var dir = Path.Combine(root, "rotation-" + Guid.NewGuid().ToString("N"));
+        var s = new ConfigSaver(Path.Combine(dir, "t.exe"), false);
+        var bak = s.FilePath + ".bak";
+        const string newer = "<ArrayOfOverlayConfig schemaVersion=\"2\" />";
+        const string backup = "\uBC31\uC5C5", version = "\uBC84\uC804", damaged = "\uC190\uC0C1",
+            permission = "\uAD8C\uD55C", already = "\uC774\uBBF8", deleted = "\uC0AD\uC81C", restore = "\uBCF5\uC6D0";
+
+        // Expected type, advice on the first line, full details below, settings file untouched.
+        Func<Action, Type, string[], bool> refused = (action, type, words) =>
+        {
+            var before = File.Exists(s.FilePath) ? File.ReadAllBytes(s.FilePath) : null;
+            Exception caught = null;
+            try { action(); }
+            catch (Exception error) { caught = error; }
+            if (caught == null || !type.IsInstanceOfType(caught)) return false;
+            var text = ConfigSaver.SaveFailureMessage(s.FilePath, caught);
+            var lines = text.Split('\n');
+            return words.All(x => lines[0].Contains(x)) && lines[1] == s.FilePath &&
+                text.Contains(caught.GetBaseException().Message) &&
+                (before == null ? !File.Exists(s.FilePath) : before.SequenceEqual(File.ReadAllBytes(s.FilePath))) &&
+                Directory.GetFiles(dir, "*.tmp").Length == 0;
+        };
+
+        var c = s.Load("a.exe");
+        Action save = () => s.Save(c);
+        c.Thickness = 11;
+        save();
+        var first = File.ReadAllText(s.FilePath);
+        c.Thickness = 12;
+        save();
+        Check(File.ReadAllText(bak) == first, "missing backup created normally");
+        var second = File.ReadAllText(s.FilePath);
+        c.Thickness = 13;
+        save();
+        Check(File.ReadAllText(bak) == second, "healthy backup rotated");
+
+        c.Thickness = 14;
+        File.WriteAllText(bak, newer);
+        Check(refused(save, typeof(UnsupportedConfigVersionException), new[] { backup, version }) &&
+            File.ReadAllText(bak) == newer, "newer backup not rotated away");
+        foreach (var bad in new[] { "broken", "" })
+        {
+            File.WriteAllText(bak, bad);
+            Check(refused(save, typeof(InvalidOperationException), new[] { backup, damaged }) &&
+                File.ReadAllText(bak) == bad, "invalid backup not rotated away");
+        }
+
+        File.WriteAllText(bak, first);
+        foreach (var share in new[] { FileShare.None, FileShare.ReadWrite })
+        {
+            using (new FileStream(bak, FileMode.Open, FileAccess.Read, share))
+                Check(refused(save, typeof(IOException), new[] { backup, permission }), "open backup refused");
+            Check(File.ReadAllText(bak) == first, "open backup preserved");
+        }
+        File.SetAttributes(bak, FileAttributes.ReadOnly);
+        try
+        {
+            Check(refused(save, typeof(UnauthorizedAccessException), new[] { backup, permission }) &&
+                File.ReadAllText(bak) == first, "read-only backup preserved");
+        }
+        finally { File.SetAttributes(bak, FileAttributes.Normal); }
+
+        // File.Exists reports false here, although the path is occupied and cannot be opened.
+        File.Delete(bak);
+        Directory.CreateDirectory(bak);
+        Check(!s.HasBackup && refused(save, typeof(UnauthorizedAccessException), new[] { backup, permission }) &&
+            Directory.Exists(bak), "inaccessible backup is not treated as missing");
+        Directory.Delete(bak);
+
+        File.WriteAllText(bak, newer);
+        s.SetBackup(false);
+        save();
+        Check(s.Load("a.exe").Thickness == 14 && File.ReadAllText(bak) == newer,
+            "disabled backup neither checked nor replaced");
+        Check(refused(() => s.SetBackup(true), typeof(UnsupportedConfigVersionException), new[] { backup, version }) &&
+            !s.BackupEnabled && File.ReadAllText(bak) == newer, "enabling backup protects the existing one");
+
+        File.WriteAllText(bak, first);
+        File.WriteAllText(s.FilePath, "broken");
+        s.RestoreBackup();
+        Check(File.ReadAllText(s.FilePath) == first && File.ReadAllText(bak) == first &&
+            File.ReadAllText(Directory.GetFiles(dir, "*.damaged").Single()) == "broken", "damaged recovery unchanged");
+
+        Check(refused(() => s.SaveEditor(new OverlayConfig { Game = "A.EXE" }, true),
+            typeof(InvalidOperationException), new[] { already }), "concurrently created profile explained");
+        Check(refused(() => s.SaveEditor(new OverlayConfig { Game = "gone.exe" }, false),
+            typeof(InvalidOperationException), new[] { deleted }), "externally deleted profile explained");
+        Check(refused(() => s.DeleteGame("gone.exe"),
+            typeof(InvalidOperationException), new[] { deleted }), "already deleted profile explained");
+        Check(refused(() => { throw new IOException("exists", unchecked((int)0x800700B7)); },
+            typeof(IOException), new[] { "\uD30C\uC77C\uC774 \uC0DD\uACBC" }), "concurrently created file explained");
+
+        File.Delete(s.FilePath);
+        Check(refused(save, typeof(InvalidOperationException), new[] { backup, restore }) &&
+            File.ReadAllText(bak) == first, "backup-only state explains recovery");
+    }
+
     static void ConfigRecovery(string root)
     {
         var s = new ConfigSaver(Path.Combine(root, "recovery-" + Guid.NewGuid().ToString("N"), "t.exe"), false);
@@ -451,6 +550,7 @@ class Checks
         File.WriteAllText(bak, "broken backup");
         Check(ConfigThrows<InvalidOperationException>(s.RestoreBackup)
             && File.ReadAllText(s.FilePath) == "broken", "malformed backup refused");
+        File.Delete(bak); // End the damaged-backup fixture before testing legacy migration.
 
         File.WriteAllText(s.FilePath, "<ArrayOfOverlayConfig><OverlayConfig Game='A.exe'/></ArrayOfOverlayConfig>");
         Check(s.Games().Single().Enabled, "old game automatically detected");
@@ -777,6 +877,7 @@ class Checks
         {
             CheckLegacyImageSettings(root);
             CheckSaveFailures(root);
+            CheckRotation(root);
             ConfigRecovery(root);
             CheckLocationAndIdle(root);
             // AC-041/042. No registry, login or real tray access in tests.

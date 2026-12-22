@@ -48,7 +48,8 @@ namespace External_Crosshair_Overlay.Config
             var cause = error.GetBaseException();
             // Only interpret Win32 codes wrapped as HRESULT_FROM_WIN32.
             int code = (cause.HResult & 0xffff0000) == 0x80070000 ? cause.HResult & 0xffff : 0;
-            string advice;
+            string advice = error.Data[AdviceKey] as string;
+            if (advice != null) return advice + "\n" + path + "\n" + cause.Message;
             if (cause is UnsupportedConfigVersionException)
                 advice = "지원하지 않는 설정 버전입니다. 이 형식을 지원하는 앱에서 열어 주세요.";
             else if (cause is UnauthorizedAccessException || cause is System.Security.SecurityException ||
@@ -56,6 +57,8 @@ namespace External_Crosshair_Overlay.Config
                 advice = "파일의 읽기 전용 상태와 폴더의 쓰기 권한을 확인하세요.";
             else if (code == 32 || code == 33)
                 advice = "설정 파일을 사용 중입니다. 다른 앱이 파일을 닫은 뒤 다시 시도하세요.";
+            else if (code == 80 || code == 183)
+                advice = "저장하는 동안 같은 파일이 생겼습니다. 목록을 새로 고친 뒤 다시 시도하세요.";
             else if (code == 39 || code == 112 || code == 1295)
                 advice = "디스크 여유 공간이나 저장 할당량을 확인한 뒤 다시 시도하세요.";
             else if (cause is PathTooLongException)
@@ -194,10 +197,12 @@ namespace External_Crosshair_Overlay.Config
                     if (!IsGame(config.Game))
                         throw new InvalidOperationException("Default 설정은 새 게임으로 만들 수 없습니다.");
                     if (exists)
-                        throw new InvalidOperationException("이미 저장된 게임 설정이 있어 덮어쓰지 않습니다. 목록을 새로 고쳐 주세요.");
+                        throw Advise(new InvalidOperationException("이미 저장된 게임 설정이 있어 덮어쓰지 않습니다. 목록을 새로 고쳐 주세요."),
+                            "같은 게임 설정이 이미 생겼습니다. 목록을 새로 고친 뒤 기존 설정을 확인하세요.");
                 }
                 else if (IsGame(config.Game) && !exists)
-                    throw new InvalidOperationException("저장된 게임 설정이 없습니다. 목록을 새로 고쳐 주세요.");
+                    throw Advise(new InvalidOperationException("저장된 게임 설정이 없습니다. 목록을 새로 고쳐 주세요."),
+                        "게임 설정이 삭제되었습니다. 목록을 새로 고쳐 주세요.");
                 doc.Profiles.RemoveAll(x => Same(x?.Game, config.Game));
                 doc.Profiles.Add(config);
                 return true;
@@ -241,7 +246,8 @@ namespace External_Crosshair_Overlay.Config
             Update(doc =>
             {
                 if (doc.Profiles.RemoveAll(x => Same(x?.Game, game)) == 0)
-                    throw new InvalidOperationException("저장된 게임 설정이 없습니다.");
+                    throw Advise(new InvalidOperationException("저장된 게임 설정이 없습니다."),
+                        "게임 설정이 이미 삭제되었습니다. 목록을 새로 고쳐 주세요.");
                 return true;
             });
         }
@@ -284,7 +290,8 @@ namespace External_Crosshair_Overlay.Config
                 {
                     var original = guard == null ? null : ReadBytes(guard);
                     if (original == null && HasBackup)
-                        throw new InvalidOperationException("설정 파일이 없고 백업이 있습니다. 먼저 복원해 주세요.");
+                        throw Advise(new InvalidOperationException("설정 파일이 없고 백업이 있습니다. 먼저 복원해 주세요."),
+                            "설정 파일이 없고 백업만 있습니다. 백업을 복원한 뒤 다시 저장하세요.");
                     var profiles = original == null ? new ProfileDocument() : Parse(original);
                     if (!change(profiles)) return;
                     var content = Serialize(profiles);
@@ -292,6 +299,37 @@ namespace External_Crosshair_Overlay.Config
                     Commit(original, content, profiles.Backup ? BackupPath : null);
                 }
             });
+        }
+
+        const string AdviceKey = "ConfigSaver.Advice";
+
+        // Tag the exception instead of wrapping it, so callers still catch the original type.
+        static Exception Advise(Exception error, string advice)
+        {
+            error.Data[AdviceKey] = advice;
+            return error;
+        }
+
+        // File.Replace discards the previous backup. Only allow that for one this app can read.
+        // Opening it, rather than testing File.Exists, tells a missing file from an inaccessible one.
+        // Exclusive write access also detects read-only files and readers that would block replacement.
+        void CheckBackup()
+        {
+            try
+            {
+                using (var input = new FileStream(BackupPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Parse(ReadBytes(input));
+            }
+            catch (FileNotFoundException) { } // No backup yet.
+            catch (Exception error)
+            {
+                Advise(error, error is UnsupportedConfigVersionException
+                    ? "더 새 버전의 백업입니다. .bak을 옮기거나 백업을 끄고 다시 저장하세요."
+                    : error is InvalidOperationException
+                    ? "백업이 손상되었습니다. .bak을 옮기거나 백업을 끄고 다시 저장하세요."
+                    : "백업 확인 실패. 파일 잠금과 권한을 확인하거나 백업을 끄고 다시 저장하세요.");
+                throw;
+            }
         }
 
         // expected == null means that the destination must not exist.
@@ -312,10 +350,14 @@ namespace External_Crosshair_Overlay.Config
                     File.Move(temp, FilePath); // Fails if a file has appeared.
                     return;
                 }
-                // Detect an external editor that swapped the file by renaming.
-                using (var latest = Open(FilePath))
+                // Reopen by name and deny writes AND renames while validating both files.
+                // Release the guards immediately before Replace, which needs delete access.
+                using (var latest = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
                     if (!ReadBytes(latest).SequenceEqual(expected))
                         throw new IOException("설정 파일이 외부에서 변경되었습니다. 다시 시도해 주세요.");
+                    if (backupPath == BackupPath) CheckBackup();
+                }
                 File.Replace(temp, FilePath, backupPath);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }

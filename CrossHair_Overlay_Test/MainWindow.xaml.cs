@@ -76,6 +76,9 @@ namespace External_Crosshair_Overlay
         Target retryTarget;
         int retryCount;
         long retryDue;
+        ConfigSaver listedStore;
+        long reloadDue;
+        int reloadDelayMs;
         Func<IntPtr> activationWindow = GetForegroundWindow;
         SightStyle Editing => config.Style(editingAlternate);
         RawInput input;
@@ -119,17 +122,20 @@ namespace External_Crosshair_Overlay
 
         void LayoutPanels(object sender, SizeChangedEventArgs e)
         {
-            // Reserve enough room for the full color editors. Narrow windows stack
-            // the preview above them without scaling the reticle itself.
-            bool side = e.NewSize.Width >= 920;
+            // A short window cannot stack the unscaled preview and a usable editor.
+            // Keep the preview fixed and let just the settings scroll in both axes.
+            bool compact = e.NewSize.Width < 920 && e.NewSize.Height < 405;
+            bool side = compact || e.NewSize.Width >= 920;
+            foreach (var scroll in new[] { ShapeScroll, InputScroll, GeneralScroll })
+            {
+                ((FrameworkElement)scroll.Content).Width = compact ? 550 : double.NaN;
+                scroll.HorizontalScrollBarVisibility = compact
+                    ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            }
             DockPanel.SetDock(PreviewArea, side ? Dock.Left : Dock.Top);
             PreviewArea.Margin = side ? new Thickness(0, 0, 18, 0) : new Thickness(0, 0, 0, 10);
-            PreviewArea.Width = side ? Math.Min(e.NewSize.Width - 630, e.NewSize.Width * .43) : double.NaN;
-            double height = Math.Min(300, Math.Max(260, e.NewSize.Height - 165));
-            // A compact window still needs room to reach the editor below the preview.
-            if (!side && SaveFailure.Visibility == Visibility.Visible)
-                height = Math.Min(height, Math.Max(0, e.NewSize.Height - 145));
-            PreviewArea.Height = side ? double.NaN : height;
+            PreviewArea.Width = compact ? 260 : side ? Math.Min(e.NewSize.Width - 630, e.NewSize.Width * .43) : double.NaN;
+            PreviewArea.Height = side ? double.NaN : Math.Min(300, Math.Max(260, e.NewSize.Height - 155));
         }
 
         void OnLoad(object sender, RoutedEventArgs e)
@@ -174,6 +180,7 @@ namespace External_Crosshair_Overlay
             {
                 UpdateIdle();
                 Track();
+                RetryReload();
                 ObserveWindow(activationWindow());
             };
             tracker.Start();
@@ -220,6 +227,22 @@ namespace External_Crosshair_Overlay
             return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && TrySave());
         }
 
+        static bool SharingViolation(Exception ex)
+        {
+            var io = ex.GetBaseException() as IOException;
+            return io != null && (io.HResult == unchecked((int)0x80070020) ||
+                io.HResult == unchecked((int)0x80070021));
+        }
+
+        // Retry list reads independently of the bounded retries for a specific HWND.
+        // This runs on the tracking tick, never on the raw input path.
+        void RetryReload()
+        {
+            if (reloadDue == 0 || Stopwatch.GetTimestamp() < reloadDue || profileDialog || loading ||
+                !IsWindowEnabled(new WindowInteropHelper(this).Handle)) return;
+            Reload(null, null);
+        }
+
         void Reload(object sender, RoutedEventArgs e)
         {
             Status.ToolTip = null;
@@ -235,9 +258,30 @@ namespace External_Crosshair_Overlay
             }
             catch (Exception ex)
             {
-                Status.Text = "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
+                bool locked = SharingViolation(ex);
+                reloadDelayMs = locked ? Math.Min(5000, Math.Max(200, reloadDelayMs * 2)) : 0;
+                reloadDue = locked ? Stopwatch.GetTimestamp() + reloadDelayMs * Stopwatch.Frequency / 1000 : 0;
+                Status.Text = locked ? "설정 파일 사용 중  ·  게임 목록을 다시 확인합니다." :
+                    "설정 읽기 실패  ·  " + ex.GetBaseException().Message;
                 Status.ToolTip = Status.Text;
+                // Do not replace a known list with an empty one. Never carry a
+                // previous location's registrations over to a new store.
+                if (listedStore != store)
+                {
+                    listedStore = store;
+                    BindTargets(list, RunningWindows());
+                }
+                return;
             }
+            if (reloadDue != 0)
+            {
+                retryTarget = null;
+                observedWindow = IntPtr.Zero;
+                Status.Text = "게임 목록을 다시 불러왔습니다.";
+            }
+            reloadDue = 0;
+            reloadDelayMs = 0;
+            listedStore = store;
             BindTargets(list, RunningWindows());
         }
 
@@ -484,10 +528,7 @@ namespace External_Crosshair_Overlay
             }
             catch (Exception ex)
             {
-                var io = ex.GetBaseException() as IOException;
-                bool locked = io != null && (io.HResult == unchecked((int)0x80070020) ||
-                    io.HResult == unchecked((int)0x80070021));
-                if (automatic && locked && retryCount < RetryDelaysMs.Length)
+                if (automatic && SharingViolation(ex) && retryCount < RetryDelaysMs.Length)
                 {
                     retryTarget = item;
                     retryDue = Stopwatch.GetTimestamp() + RetryDelaysMs[retryCount++] * Stopwatch.Frequency / 1000;
@@ -1095,6 +1136,11 @@ namespace External_Crosshair_Overlay
             }
             // A release after switching windows must still clear a held action.
             ForegroundChanged(GetForegroundWindow());
+            ProcessGameButtons(flags, start);
+        }
+
+        void ProcessGameButtons(int flags, long start)
+        {
             if (!focused) flags &= 0x2AA;
             bool before = state.Visible, alternate = state.AlternateActive;
             state.Buttons(flags, start);
@@ -1110,8 +1156,9 @@ namespace External_Crosshair_Overlay
 
         // Tray/idle masking hides the reticle but leaves its host window visible.
         // A normal hide toggle still counts as a visible change.
+        // Releases remain effective outside the game when focus loss does not mask it.
         bool CanRecordChange => !overlayHiddenByTray && !idleHidden &&
-            focused && target != null && overlay.IsVisible;
+            target != null && overlay.IsVisible && (focused || !Output.HideWhenUnfocused);
 
         void RecordChange(long start)
         {
