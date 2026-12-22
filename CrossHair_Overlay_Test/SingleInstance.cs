@@ -18,6 +18,7 @@ namespace External_Crosshair_Overlay
         readonly string replyName;
         RegisteredWaitHandle listener;
         bool closed;
+        int pending;
 
         SingleInstance(EventWaitHandle request, string replyName)
         {
@@ -70,13 +71,16 @@ namespace External_Crosshair_Overlay
             }
         }
 
-        // Called and disposed on the UI thread. Re-arm only after dispatch to
-        // bound queued work even under repeated signals while the UI is busy.
+        // Keep one registration for the lifetime of the window. On .NET Framework
+        // even a fired one-shot registration can retain its SafeWaitHandle.
         internal void Listen(Action<Action> dispatch, Func<bool> restore)
         {
             listener = ThreadPool.RegisterWaitForSingleObject(request, (state, timedOut) =>
+            {
+                if (Interlocked.Exchange(ref pending, 1) != 0) return;
                 dispatch(() =>
                 {
+                    Interlocked.Exchange(ref pending, 0);
                     if (closed) return;
                     try
                     {
@@ -87,15 +91,18 @@ namespace External_Crosshair_Overlay
                     catch (UnauthorizedAccessException) { }
                     catch (IOException) { }
                     catch (InvalidOperationException) { } // window already closing
-                    finally { if (!closed) Listen(dispatch, restore); }
-                }), null, Timeout.Infinite, true);
+                });
+            }, null, Timeout.Infinite, false);
         }
 
         public void Dispose()
         {
             if (closed) return;
             closed = true;
-            listener?.Unregister(null);
+            // A callback only posts to the dispatcher, so it never waits for the UI.
+            if (listener != null)
+                using (var done = new ManualResetEvent(false))
+                    if (listener.Unregister(done)) done.WaitOne(1000);
             request.Dispose();
         }
     }
