@@ -115,6 +115,44 @@ namespace External_Crosshair_Overlay.Config
             DotOutlineOpacity = source.DotOutlineOpacity;
         }
 
+        // AC-049. Compares exactly the data CopyFrom copies, including values the current shape or
+        // link hides. Image settings and profile-only state are not part of the appearance.
+        public bool HasSameAppearance(SightStyle other)
+        {
+            if (other == null) return false;
+            return Reach == other.Reach &&
+                Thickness == other.Thickness &&
+                Length == other.Length &&
+                Gap == other.Gap &&
+                DotSize == other.DotSize &&
+                ShowDot == other.ShowDot &&
+                Shape == other.Shape &&
+                DotAntialias == other.DotAntialias &&
+                RingThickness == other.RingThickness &&
+                ShowLeftArm == other.ShowLeftArm &&
+                ShowRightArm == other.ShowRightArm &&
+                ShowTopArm == other.ShowTopArm &&
+                ShowBottomArm == other.ShowBottomArm &&
+                ShowLineOutline == other.ShowLineOutline &&
+                ShowDotOutline == other.ShowDotOutline &&
+                OutlineThickness == other.OutlineThickness &&
+                DotOutlineThickness == other.DotOutlineThickness &&
+                SameColor(OutlineColor, other.OutlineColor) &&
+                SameColor(DotOutlineColor, other.DotOutlineColor) &&
+                SameColor(DotColor, other.DotColor) &&
+                SameColor(Color, other.Color) &&
+                LinkDotColors == other.LinkDotColors &&
+                LineOpacity == other.LineOpacity &&
+                LineOutlineOpacity == other.LineOutlineOpacity &&
+                DotOpacity == other.DotOpacity &&
+                DotOutlineOpacity == other.DotOutlineOpacity;
+        }
+
+        static bool SameColor(string a, string b)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool ValidColor(string color) =>
             color != null && Regex.IsMatch(color, @"\A#[0-9A-Fa-f]{6}\z");
 

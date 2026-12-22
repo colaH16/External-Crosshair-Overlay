@@ -95,9 +95,16 @@ namespace External_Crosshair_Overlay
         {
             InitializeComponent();
             CreateMouseRows();
-            ArmText.TextChanged += (s, e) => QueueDraftStatus();
+            ArmText.TextChanged += (s, e) => { HideCopyNotice(); QueueDraftStatus(); };
+            copyNoticeTimer.Tick += (s, e) => HideCopyNotice();
+            Pages.SizeChanged += (s, e) => HideCopyNotice();
+            Pages.SelectionChanged += (s, e) => { if (e.OriginalSource == Pages) HideCopyNotice(); };
             entryTimer.Tick += EntryDue;
-            Deactivated += (s, args) => { if (testing != null) SetTestMode(false); };
+            Deactivated += (s, args) =>
+            {
+                HideCopyNotice();
+                if (testing != null) SetTestMode(false);
+            };
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
             var assembly = typeof(ECO_MainGUI).Assembly;
             var version = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
@@ -205,6 +212,7 @@ namespace External_Crosshair_Overlay
             if (OwnProcess) Application.Current.SessionEnding -= TraySessionEnding;
             DisposeTray();
             tracker.Stop();
+            HideCopyNotice();
             entryTimer.Stop();
             target = null;
             input?.Dispose();
@@ -664,6 +672,7 @@ namespace External_Crosshair_Overlay
 
         void LoadStyle(SightStyle value)
         {
+            CopyPrimaryButton.Visibility = editingAlternate ? Visibility.Visible : Visibility.Collapsed;
             PreviewTitle.Text = editingAlternate ? "미리보기  ·  보조" : "미리보기  ·  기본";
             Mode.SelectedIndex = (int)value.Reach;
             Arm.Value = value.Length;
@@ -882,6 +891,7 @@ namespace External_Crosshair_Overlay
         void Apply()
         {
             if (loading) return;
+            HideCopyNotice();
             config.HideWhenUnfocused = HideUnfocused.IsChecked == true;
             Editing.Reach = (Reach)Mode.SelectedIndex;
             Editing.Length = (int)Arm.Value;

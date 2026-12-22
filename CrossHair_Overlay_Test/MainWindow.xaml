@@ -192,6 +192,7 @@
                     <TextBlock x:Name="PreviewTitle" Text="미리보기  ·  기본" Foreground="White" Background="#A0202139"
                                VerticalAlignment="Top" HorizontalAlignment="Left" Padding="7,3" Margin="8" FontSize="11"/>
                 </Grid>
+        <Grid>
         <TabControl x:Name="Pages" SelectionChanged="LeaveInputTab" Background="{x:Null}" BorderThickness="0" Padding="0,10,0,0">
           <TabItem Header="모양">
             <ScrollViewer x:Name="ShapeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -201,10 +202,18 @@
                               VerticalAlignment="Center" Checked="PresetChanged" Unchecked="PresetChanged"
                               ToolTip="처음 켜면 기본 모양을 복사합니다."/>
                     <TextBlock Text="편집할 모양" Width="108"/>
-                    <ComboBox x:Name="EditorChoice" Width="160" HorizontalAlignment="Left" SelectionChanged="PresetChanged">
-                        <ComboBoxItem Content="기본"/>
-                        <ComboBoxItem Content="보조"/>
-                    </ComboBox>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="150"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="EditorChoice" SelectionChanged="PresetChanged">
+                            <ComboBoxItem Content="기본"/>
+                            <ComboBoxItem Content="보조"/>
+                        </ComboBox>
+                        <Button x:Name="CopyPrimaryButton" Grid.Column="1" Content="기본 모양 다시 복사"
+                                Padding="9,3" Click="CopyPrimaryClicked" Visibility="Collapsed"/>
+                    </Grid>
                 </DockPanel>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
@@ -372,7 +381,7 @@
               </StackPanel>
             </ScrollViewer>
           </TabItem>
-          <TabItem Header="일반">
+          <TabItem Header="일반" x:Name="GeneralTab">
             <ScrollViewer x:Name="GeneralScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
                 <Border Style="{StaticResource Card}">
@@ -424,6 +433,12 @@
             </ScrollViewer>
           </TabItem>
         </TabControl>
+        <!-- AC-049. The notice shares the tab header strip without measuring into the editor. -->
+        <Canvas IsHitTestVisible="False" ClipToBounds="True">
+            <TextBlock x:Name="CopyNotice" Visibility="Hidden" FontSize="12"
+                       Foreground="#365E8C" AutomationProperties.LiveSetting="Polite"/>
+        </Canvas>
+        </Grid>
         </DockPanel>
     </DockPanel>
 </Window>

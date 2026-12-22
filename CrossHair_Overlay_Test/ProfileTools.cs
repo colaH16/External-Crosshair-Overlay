@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using External_Crosshair_Overlay.Config;
 
 namespace External_Crosshair_Overlay
@@ -66,6 +68,95 @@ namespace External_Crosshair_Overlay
     {
         bool profileDialog;
         string ProfileName => SameGame("Default") ? "기본 설정" : config.Game;
+
+        // AC-049. Copy the primary appearance into the alternate draft. No file writes.
+        Func<bool> confirmCopy = null; // Optional WindowsSmoke prompt substitute.
+        readonly DispatcherTimer copyNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+
+        void CopyPrimaryClicked(object sender, RoutedEventArgs e)
+        {
+            if (profileDialog || loading || !editingAlternate || !SaveProfile.IsEnabled || !config.HasAlternateStyle) return;
+
+            // Shape fields only. An unfinished ADS delay neither blocks nor changes here.
+            TextBox field;
+            string issue = ShapeIssue(out field);
+            if (issue != null)
+            {
+                HideCopyNotice();
+                Status.Text = issue;
+                field.BringIntoView();
+                field.Focus();
+                return;
+            }
+
+            if (config.Alternate.HasSameAppearance(config))
+            {
+                ShowCopyNotice();
+                return;
+            }
+
+            HideCopyNotice();
+            profileDialog = true;
+            try
+            {
+                bool confirmed = confirmCopy?.Invoke() ?? MessageBox.Show(this,
+                    "기본 모양을 보조 모양에 복사할까요?\n저장하지 않은 변경 사항을 포함해 현재 보조 모양을 덮어씁니다.",
+                    "기본 → 보조 복사", MessageBoxButton.OKCancel, MessageBoxImage.Question,
+                    MessageBoxResult.Cancel) == MessageBoxResult.OK;
+                if (!confirmed) return;
+            }
+            finally { profileDialog = false; }
+
+            config.Alternate.CopyFrom(config);
+            // None: SettingSections.Alternate would also reload the mouse rows and reset ADS.
+            RefreshEditor(SettingSections.None);
+            if (!InvalidDelay) Status.Text = "기본 모양을 보조 모양에 복사했습니다.";
+        }
+
+        string ShapeIssue(out TextBox field)
+        {
+            field = ArmText;
+            if (Validation.GetHasError(ArmText)) return "보조 모양의 한쪽 길이를 1~4096 px로 입력하세요.";
+            if (PendingLength) return "보조 모양의 한쪽 길이에서 Tab을 눌러 입력을 마쳐 주세요.";
+
+            string name;
+            if (!LineFill.Valid) { field = LineFill.Hex; name = "선 색상"; }
+            else if (!LineEdge.Valid) { field = LineEdge.Hex; name = "십자선 외곽선 색상"; }
+            else if (!DotFill.Valid) { field = DotFill.Hex; name = "점 색상"; }
+            else if (!DotEdge.Valid) { field = DotEdge.Hex; name = "점 외곽선 색상"; }
+            else { field = null; return null; }
+            return "보조 모양의 " + name + "을 #RRGGBB 형식으로 입력하세요.";
+        }
+
+        void ShowCopyNotice()
+        {
+            copyNoticeTimer.Stop();
+            // Anchor after the last actual tab, including when the preview leaves a narrow editor.
+            var right = GeneralTab.TranslatePoint(new Point(GeneralTab.ActualWidth, 0), Pages);
+            double space = Pages.ActualWidth - right.X;
+            CopyNotice.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Blue;
+            CopyNotice.Text = "기본 모양과 보조 모양이 이미 같습니다.";
+            CopyNotice.Visibility = Visibility.Visible;
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            CopyNotice.Measure(unbounded);
+            if (CopyNotice.DesiredSize.Width + 12 > space)
+            {
+                CopyNotice.Text = "이미 같습니다.";
+                CopyNotice.Measure(unbounded);
+            }
+            Canvas.SetLeft(CopyNotice, right.X + Math.Max(4, (space - CopyNotice.DesiredSize.Width) / 2));
+            Canvas.SetTop(CopyNotice, right.Y + Math.Max(0, (GeneralTab.ActualHeight - CopyNotice.DesiredSize.Height) / 2));
+            copyNoticeTimer.Start();
+            if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                UIElementAutomationPeer.CreatePeerForElement(CopyNotice)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+
+        void HideCopyNotice()
+        {
+            if (!copyNoticeTimer.IsEnabled) return;
+            copyNoticeTimer.Stop();
+            CopyNotice.Visibility = Visibility.Hidden;
+        }
 
         bool ReadyToEdit()
         {

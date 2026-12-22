@@ -14,6 +14,92 @@ class Checks
         count++;
     }
 
+    // AC-049. Every source value differs from its default, so reflection
+    // can check each copied field alone and fails if a new property is not handled.
+    static void CopyAppearance()
+    {
+        var source = new SightStyle
+        {
+            Reach = Reach.Game, Thickness = 3, Length = 31, Gap = 7, DotSize = 9,
+            ShowDot = false, Shape = DotShape.Ring, RingThickness = 4, DotAntialias = false,
+            ShowLeftArm = false, ShowRightArm = false, ShowTopArm = false, ShowBottomArm = false,
+            ShowLineOutline = false, ShowDotOutline = false,
+            OutlineThickness = 5, DotOutlineThickness = 6,
+            Color = "#ABCDEF", DotColor = "#12ABCD", OutlineColor = "#FEDCBA", DotOutlineColor = "#34CDEF",
+            LinkDotColors = true,
+            LineOpacity = 0.123, LineOutlineOpacity = 0, DotOpacity = 0.456, DotOutlineOpacity = 1,
+            Image = "source.png", ImageScale = 3, ImageOpacity = 0.2
+        };
+        var delays = new[] { 10, 200, 30, 40, 50 };
+        var target = new OverlayConfig
+        {
+            Game = "Target", OffsetX = 11, OffsetY = -12, HideWhenUnfocused = true,
+            RightAction = InputAction.HoldAlternate, AlternateDelayMs = delays
+        };
+        target.EnableAlternate();
+        target.Alternate.Image = "hidden.png";
+        target.Alternate.ImageScale = 2;
+        target.Alternate.ImageOpacity = 0.55;
+        var alternate = target.Alternate;
+        var shortcuts = target.Shortcuts;
+        var defaults = new SightStyle();
+
+        Check(!alternate.HasSameAppearance(source) && !source.HasSameAppearance(null),
+            "different and null appearances");
+        alternate.CopyFrom(source);
+        Check(alternate.HasSameAppearance(source) && source.HasSameAppearance(alternate),
+            "copied appearance is equal despite different images");
+
+        var ignored = new[] { "LegacyOutline", "LegacyOpacity", "Image", "ImageScale", "ImageOpacity" };
+        foreach (var p in typeof(SightStyle).GetProperties()
+            .Where(x => x.CanWrite && !ignored.Contains(x.Name)))
+        {
+            object value = p.GetValue(source, null), other = p.GetValue(defaults, null);
+            Check(!Equals(value, other) && Equals(value, p.GetValue(alternate, null)), "copies " + p.Name);
+            var changed = source.Copy();
+            p.SetValue(changed, other, null);
+            Check(!source.HasSameAppearance(changed) && !changed.HasSameAppearance(source),
+                "compares " + p.Name);
+        }
+
+        var variant = source.Copy();
+        variant.Color = variant.Color.ToLowerInvariant();
+        variant.DotColor = variant.DotColor.ToLowerInvariant();
+        variant.OutlineColor = variant.OutlineColor.ToLowerInvariant();
+        variant.DotOutlineColor = variant.DotOutlineColor.ToLowerInvariant();
+        Check(source.HasSameAppearance(variant), "color case is ignored");
+        variant.LineOpacity += 1e-12;
+        Check(!source.HasSameAppearance(variant), "opacity comparison is exact");
+
+        var automatic = source.Copy();
+        automatic.DotAntialias = null;
+        var smooth = source.Copy();
+        smooth.DotAntialias = true;
+        Check(automatic.EffectiveAA == smooth.EffectiveAA && !automatic.HasSameAppearance(smooth),
+            "automatic AA differs from explicit AA");
+
+        Check(alternate.Image == "hidden.png" && alternate.ImageScale == 2 && alternate.ImageOpacity == 0.55,
+            "target image settings are preserved");
+        Check(ReferenceEquals(target.Alternate, alternate) && target.UseAlternate && !target.AlternateDormant &&
+            target.Game == "Target" && target.OffsetX == 11 && target.OffsetY == -12 &&
+            target.HideWhenUnfocused && target.RightAction == InputAction.HoldAlternate &&
+            ReferenceEquals(target.AlternateDelayMs, delays) &&
+            delays.SequenceEqual(new[] { 10, 200, 30, 40, 50 }) &&
+            ReferenceEquals(target.Shortcuts, shortcuts), "profile state is untouched");
+        Check(target.HasSameAppearance(defaults), "primary is untouched by an alternate copy");
+
+        Check(alternate.EffectiveDotColor == "#ABCDEF" && alternate.EffectiveDotOutlineColor == "#FEDCBA",
+            "linked dot follows the arms");
+        alternate.LinkDotColors = false;
+        Check(alternate.EffectiveDotColor == "#12ABCD" && alternate.EffectiveDotOutlineColor == "#34CDEF",
+            "unlinking restores the copied dot colors");
+
+        alternate.Length = 99;
+        alternate.Color = "#000001";
+        Check(source.LinkDotColors && source.Length == 31 && source.Color == "#ABCDEF" &&
+            !alternate.HasSameAppearance(source), "copy is independent of its source");
+    }
+
     // AC-046. Use explicit monotonic timestamps so boundary cases never depend on Sleep.
     static void CheckDelay()
     {
@@ -724,6 +810,7 @@ class Checks
         CheckShortcuts();
         CheckProfileTools();
         CheckDelay();
+        CopyAppearance();
         var latency = new LatencyStats();
         Check(latency.Measure(1000) == null, "empty latency batch");
         latency.Record(20);

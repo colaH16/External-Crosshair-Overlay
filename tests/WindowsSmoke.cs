@@ -402,6 +402,117 @@ class WindowsSmoke
         Console.WriteLine("PASS confirmation summary shows only changed fields with old and new values");
     }
 
+    // AC-049. The caller has just saved Other.exe with primary 6 and alternate 17.
+    static void CopyPrimary(ECO_MainGUI main, ConfigSaver store, OverlayConfig draft)
+    {
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var prompt = main.GetType().GetField("confirmCopy", flags);
+        var editor = (ComboBox)main.FindName("EditorChoice");
+        var copy = (Button)main.FindName("CopyPrimaryButton");
+        var weight = (Slider)main.FindName("Weight");
+        var line = (ColorField)main.FindName("LineFill");
+        var root = (FrameworkElement)main.Content;
+        var tabs = (TabControl)main.FindName("Pages");
+        int oldPage = tabs.SelectedIndex, calls = 0;
+        bool allow = false;
+        prompt.SetValue(main, new Func<bool>(() => { calls++; return allow; }));
+        string file = File.ReadAllText(store.FilePath);
+        try
+        {
+            tabs.SelectedIndex = 0;
+            editor.SelectedIndex = 0;
+            if (copy.Visibility != Visibility.Collapsed) throw new Exception("Copy exposed on primary");
+            weight.Value = 8;
+            editor.SelectedIndex = 1;
+            weight.Value = 15;
+            var original = line.Value;
+            line.Value = "#ZZ";
+            Click(main, "CopyPrimaryButton");
+            if (calls != 0 || line.Value != "#ZZ" || draft.Alternate.Thickness != 15)
+                throw new Exception("Copy lost invalid color");
+            line.Value = original;
+            var arm = (TextBox)main.FindName("ArmText");
+            var length = arm.GetBindingExpression(TextBox.TextProperty);
+            arm.SetCurrentValue(TextBox.TextProperty, "bad");
+            length.UpdateSource();
+            Click(main, "CopyPrimaryButton");
+            if (calls != 0 || arm.Text != "bad") throw new Exception("Copy lost invalid length");
+            length.UpdateTarget();
+            var capture = typeof(ConfigSaver).GetMethod("Snapshot", flags | System.Reflection.BindingFlags.Static);
+            Func<string> snapshot = () => (string)capture.Invoke(null, new object[] { draft });
+            string before = snapshot();
+            Click(main, "CopyPrimaryButton");
+            if (calls != 1 || before != snapshot()) throw new Exception("Copy cancellation lost draft");
+            allow = true;
+            Click(main, "CopyPrimaryButton");
+            var preview = (Reticle)main.FindName("Preview");
+            if (calls != 2 || draft.Thickness != 8 || !draft.Alternate.HasSameAppearance(draft) ||
+                editor.SelectedIndex != 1 || weight.Value != 8 ||
+                typeof(Reticle).GetField("config", flags).GetValue(preview) != draft.Alternate)
+                throw new Exception("Copy did not use current unsaved primary or refresh preview");
+            Console.WriteLine("PASS invalid appearance, cancelled overwrite and primary draft copy");
+
+            var general = (TabItem)main.FindName("GeneralTab");
+            var notice = (TextBlock)main.FindName("CopyNotice");
+            var scroll = (ScrollViewer)main.FindName("ShapeScroll");
+            var mode = (ComboBox)main.FindName("Mode");
+            Func<FrameworkElement, Rect> bounds = el => new Rect(el.TranslatePoint(new Point(), root), el.RenderSize);
+            string after = snapshot();
+            foreach (var width in new[] { 1068, 578 })
+            {
+                root.Width = width;
+                root.Height = width == 578 ? 492 : 910;
+                Idle();
+                copy.BringIntoView();
+                Idle();
+                Rect button = bounds(copy), sight = bounds(preview), menu = bounds(mode);
+                double x = scroll.HorizontalOffset, y = scroll.VerticalOffset;
+                Action stable = () => {
+                    main.UpdateLayout();
+                    if (bounds(copy) != button || bounds(preview) != sight || bounds(mode) != menu ||
+                        scroll.HorizontalOffset != x || scroll.VerticalOffset != y)
+                        throw new Exception("Copy notice shifted layout at " + width);
+                };
+                if (!copy.IsVisible || !copy.IsEnabled || notice.IsVisible) throw new Exception("Unexpected copy state");
+                for (int i = 0; i < 2; i++)
+                {
+                    Click(main, "CopyPrimaryButton");
+                    stable();
+                    if (!notice.IsVisible || notice.IsHitTestVisible || notice.ActualWidth < 1 ||
+                        bounds(notice).Left < bounds(general).Right || bounds(notice).Right > bounds(tabs).Right + 1 ||
+                        bounds(notice).Bottom > button.Top || calls != 2 || after != snapshot())
+                        throw new Exception("Notice outside tab strip or same-value copy modified draft at " + width);
+                }
+                main.GetType().GetMethod("HideCopyNotice", flags).Invoke(main, null);
+                stable();
+                if (notice.IsVisible) throw new Exception("Copy notice did not clear");
+            }
+            Console.WriteLine("PASS same appearance notice stays beside tabs without moving settings at both sizes");
+            Click(main, "CopyPrimaryButton");
+            ((CheckBox)main.FindName("ShowDot")).IsChecked = false;
+            if (notice.IsVisible || !draft.ShowDot || draft.Alternate.ShowDot ||
+                draft.Alternate.Gap != draft.Gap || file != File.ReadAllText(store.FilePath))
+                throw new Exception("Dot edit leaked or copy unexpectedly saved");
+            var saved = new ConfigSaver(Path.Combine(Path.GetDirectoryName(store.FilePath), "Copy.exe"), false);
+            saved.Save(draft);
+            var restored = saved.Load("Other.exe");
+            if (!restored.ShowDot || restored.Alternate.ShowDot || restored.Thickness != 8 ||
+                restored.Alternate.Thickness != 8 || restored.Gap != restored.Alternate.Gap)
+                throw new Exception("Independent dot not retained after reload");
+            Click(main, "RevertProfile");
+            editor.SelectedIndex = 1;
+            if (weight.Value != 17) throw new Exception("Copy changed saved baseline");
+            Console.WriteLine("PASS independent alternate dot, file isolation, reload and revert after copy");
+        }
+        finally
+        {
+            prompt.SetValue(main, null);
+            root.Width = root.Height = double.NaN;
+            tabs.SelectedIndex = oldPage;
+            Idle();
+        }
+    }
+
     static void Profiles(ECO_MainGUI main)
     {
         var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
@@ -688,6 +799,8 @@ class WindowsSmoke
                 store.Load("Default").Thickness != 2 || store.Load("Offline.exe").Thickness != 13)
                 throw new Exception("Save reset profile or changed unrelated values");
             Console.WriteLine("PASS select saved profile directly, save alternate and protect defaults");
+
+            CopyPrimary(main, store, edit());
 
             // AC-039. Simulate foreground choices on real live HWNDs without stealing focus.
             var auto = main.GetType().GetMethod("AutoConnect", fields);
