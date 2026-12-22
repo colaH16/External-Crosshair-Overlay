@@ -107,7 +107,7 @@ namespace External_Crosshair_Overlay
             };
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
             var assembly = typeof(ECO_MainGUI).Assembly;
-            var version = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+            var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
             var build = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(a => a.Key == "OverlayBuild")?.Value;
             var label = string.IsNullOrEmpty(build) || build == "local" ? "로컬 빌드" : "빌드 #" + build;

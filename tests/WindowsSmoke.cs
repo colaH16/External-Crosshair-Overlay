@@ -146,6 +146,54 @@ class WindowsSmoke
         Console.WriteLine("PASS preview pixels at max gap, gap placement, both tabs and compact layout");
     }
 
+    // AC-050. Exercise the real resource under a different entry assembly without
+    // registering a shell icon or relying on any files beside the product EXE.
+    static void CheckIcons(ECO_MainGUI main, string file)
+    {
+        var frame = main.Icon as BitmapFrame;
+        if (frame == null || frame.Decoder == null)
+            throw new Exception("Missing embedded window icon");
+        var load = typeof(ECO_MainGUI).GetMethod("LoadTrayIcon",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        foreach (int px in new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 })
+        {
+            bool found = false;
+            foreach (var f in frame.Decoder.Frames)
+                if (f.PixelWidth == px && f.PixelHeight == px) found = true;
+            if (!found) throw new Exception("Window icon missing frame " + px);
+            if (px > 48) continue;
+            using (var icon = (System.Drawing.Icon)load.Invoke(null,
+                new object[] { new System.Drawing.Size(px, px) }))
+            {
+                if (icon.Width != px || icon.Height != px || icon.Handle == IntPtr.Zero)
+                    throw new Exception("Unexpected tray icon size " + px);
+                CheckIconPixels(icon);
+            }
+        }
+        using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(file))
+            CheckIconPixels(icon);
+        Console.WriteLine("PASS AC-050 application, WPF and tray icons at multiple sizes");
+    }
+
+    static void CheckIconPixels(System.Drawing.Icon icon)
+    {
+        if (icon == null) throw new Exception("Missing application icon");
+        // Draw the native HICON as the shell does. The standalone Framework
+        // test host may use legacy ToBitmap handling for PNG-encoded ICO frames.
+        using (var bitmap = new System.Drawing.Bitmap(icon.Width, icon.Height))
+        {
+            using (var native = System.Drawing.Icon.FromHandle(icon.Handle))
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+                graphics.DrawIcon(native, new System.Drawing.Rectangle(0, 0, bitmap.Width, bitmap.Height));
+            GC.KeepAlive(icon);
+            var violet = bitmap.GetPixel(bitmap.Width / 4, bitmap.Height / 4);
+            var arm = bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 4);
+            if (violet.A < 180 || violet.B < violet.R + 40 || violet.B < violet.G + 70 ||
+                arm.R < 200 || arm.G < 200 || arm.B < 200)
+                throw new Exception("Wrong crosshair colors at " + bitmap.Width + "px: " + violet + " / " + arm);
+        }
+    }
+
     // AC-004. InvalidateVisual invalidates arrange. Repeated idle center updates
     // should not do that, while moving by one physical pixel must invalidate it.
     static void StationaryReticle()
@@ -1488,7 +1536,11 @@ class WindowsSmoke
         Console.WriteLine("PASS isolated login and tray preferences in test host");
         // AC-044: compare the EXE resource and actual CI run against the title.
         string file = typeof(ECO_MainGUI).Assembly.Location;
-        string version = System.Diagnostics.FileVersionInfo.GetVersionInfo(file).FileVersion;
+        var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(file);
+        string version = info.ProductVersion;
+        if (info.FileVersion != version + ".0" ||
+            typeof(ECO_MainGUI).Assembly.GetName().Version.ToString() != info.FileVersion)
+            throw new Exception("Product, file and assembly versions disagree");
         string expected = "\uB85C\uCEEC \uBE4C\uB4DC";
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
         {
@@ -1500,6 +1552,7 @@ class WindowsSmoke
             throw new Exception("Incorrect window title: " + main.Title);
         Console.WriteLine("PASS launch version and build identity: " + main.Title);
 
+        CheckIcons(main, file);
         StationaryReticle();
         Layout(main);
         var mode = (ComboBox)main.FindName("Mode");

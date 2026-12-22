@@ -138,12 +138,25 @@ namespace External_Crosshair_Overlay
             catch (Exception ex) { SyncPreferences(); StartupStatus.Text = ConfigSaver.SaveFailureMessage(PreferencesFile, ex); }
         }
 
+        // AC-050. Read the same embedded ICO as the window, even under a test host.
+        // Pick the native small-icon size once instead of scaling an Explorer icon.
+        static System.Drawing.Icon LoadTrayIcon(System.Drawing.Size size)
+        {
+            var source = new Uri("/ExternalCrosshairOverlay;component/Assets/Crosshair.ico", UriKind.Relative);
+            using (var stream = Application.GetResourceStream(source).Stream)
+                return new System.Drawing.Icon(stream, size);
+        }
+
         // Call only after OnLoad has succeeded.
         void InitializeTray()
         {
             if (!OwnProcess || tray != null) return;
-            try { trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(typeof(ECO_MainGUI).Assembly.Location); }
-            catch (ArgumentException) { } // UNC paths
+            try { trayIcon = LoadTrayIcon(Forms.SystemInformation.SmallIconSize); }
+            catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is Win32Exception)
+            {
+                // Keep the tray controls available if Windows cannot decode the resource.
+                System.Diagnostics.Trace.TraceWarning("Tray icon: " + ex.Message);
+            }
 
             var menu = new Forms.ContextMenuStrip();
             var game = new Forms.ToolStripMenuItem { Enabled = false };
@@ -239,14 +252,17 @@ namespace External_Crosshair_Overlay
 
         void DisposeTray()
         {
-            if (tray == null) return;
             hideToTray = null;
             StateChanged -= TrayStateChanged;
-            tray.Visible = false;
-            tray.ContextMenuStrip?.Dispose();
-            tray.Dispose();
+            if (tray != null)
+            {
+                tray.Visible = false;
+                tray.ContextMenuStrip?.Dispose();
+                tray.Dispose();
+                tray = null;
+            }
             trayIcon?.Dispose();
-            tray = null;
+            trayIcon = null;
         }
     }
 }
