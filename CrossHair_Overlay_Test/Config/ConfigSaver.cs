@@ -198,7 +198,7 @@ namespace External_Crosshair_Overlay.Config
                         throw new InvalidOperationException("Default 설정은 새 게임으로 만들 수 없습니다.");
                     if (exists)
                         throw Advise(new InvalidOperationException("이미 저장된 게임 설정이 있어 덮어쓰지 않습니다. 목록을 새로 고쳐 주세요."),
-                            "같은 게임 설정이 이미 생겼습니다. 목록을 새로 고친 뒤 기존 설정을 확인하세요.");
+                            "같은 게임의 프로필이 이미 생겼습니다. 새로 고침 후에도 초안은 남습니다. 변경 사항을 따로 확인한 뒤 다른 프로필로 전환해 초안을 버리고 기존 프로필을 다시 여세요.");
                 }
                 else if (IsGame(config.Game) && !exists)
                     throw Advise(new InvalidOperationException("저장된 게임 설정이 없습니다. 목록을 새로 고쳐 주세요."),

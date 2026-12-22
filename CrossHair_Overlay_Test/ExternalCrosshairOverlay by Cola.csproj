@@ -141,6 +141,10 @@
     <Compile Include="Config\InputState.cs" />
     <Compile Include="InputEditor.cs" />
     <Compile Include="ProfileTools.cs" />
+    <Compile Include="ProfileSaving.cs" />
+    <Compile Include="ProfileChanges.cs" />
+    <Compile Include="ProfilePrompt.cs" />
+    <Compile Include="SingleInstance.cs" />
     <Compile Include="Config\AppPreferences.cs" />
     <Compile Include="Config\LocationPolicy.cs" />
     <Compile Include="LocationSettings.cs" />

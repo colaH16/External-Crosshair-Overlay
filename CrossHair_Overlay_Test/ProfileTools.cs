@@ -44,7 +44,7 @@ namespace External_Crosshair_Overlay
                     ? "보조 모양 및 사용 여부 (" + (SourceProfile.UseAlternate ? "켜짐" : "꺼짐") + ")"
                     : "보조 모양 없음";
                 Accept.IsEnabled = true;
-                Hint.Text = "선택한 항목의 미저장 값도 교체됩니다. 원본은 유지되며 저장 버튼을 눌러야 파일에 반영됩니다.";
+                Hint.Text = "선택한 항목의 저장하지 않은 값도 교체됩니다. 원본은 유지되며 저장 버튼을 눌러야 파일에 반영됩니다.";
             }
             catch (Exception ex) { Hint.Text = ex.GetBaseException().Message; }
         }
@@ -144,7 +144,7 @@ namespace External_Crosshair_Overlay
             if (!ReadyToEdit()) return;
             var item = (MenuItem)sender;
             if ((string)item.Tag != "Primary" && !CheckDelays()) return;
-            if (MessageBox.Show(this, ProfileName + " · " + item.Header + "\n선택한 항목의 미저장 값도 초기화합니다.",
+            if (MessageBox.Show(this, ProfileName + " · " + item.Header + "\n선택한 항목의 저장하지 않은 값도 초기화합니다.",
                 "초기화", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             ApplyReset((string)item.Tag);
         }
@@ -220,7 +220,7 @@ namespace External_Crosshair_Overlay
             Target row;
             if (creating || !SaveProfile.IsEnabled || !gameRows.TryGetValue(config.Game, out row) || !row.HasProfile) return;
             string effect = row.Auto ? "자동 탐지는 계속 사용합니다." : "자동 탐지는 꺼진 상태로 유지됩니다.";
-            if (MessageBox.Show(this, config.Game + "의 전용 설정과 미저장 편집을 모두 지우고 기본 설정을 따를까요?\n" + effect,
+            if (MessageBox.Show(this, config.Game + "의 전용 설정과 저장하지 않은 변경 사항을 모두 지우고 기본 설정을 따를까요?\n" + effect,
                 "게임 설정 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             try { RemoveOverride(); }
             catch (Exception ex) { ShowStorageError("삭제 실패", store.FilePath, ex); }

@@ -86,9 +86,12 @@ namespace External_Crosshair_Overlay
                 bool current = exists &&
                     (command.Equals(QuotedExe, StringComparison.OrdinalIgnoreCase) ||
                      command.StartsWith(QuotedExe + " ", StringComparison.OrdinalIgnoreCase));
+                bool legacy = current && !command.Substring(QuotedExe.Length)
+                    .Split(' ').Contains(SingleInstance.LoginArgument, StringComparer.OrdinalIgnoreCase);
                 LoginCheck.IsChecked = exists;
-                RepairButton.Visibility = exists && !current ? Visibility.Visible : Visibility.Collapsed;
-                LoginStatus.Text = exists && !current ? "등록된 경로가 현재 실행 파일과 다릅니다." : "";
+                RepairButton.Visibility = exists && (!current || legacy) ? Visibility.Visible : Visibility.Collapsed;
+                LoginStatus.Text = legacy ? "중복 로그인 실행을 조용히 종료하려면 아래 복구 버튼으로 등록을 갱신하세요." :
+                    exists && !current ? "등록된 경로가 현재 실행 파일과 다릅니다." : "";
             }
             catch (Exception ex) { LoginStatus.Text = "로그인 설정 확인 실패: " + ex.Message; }
         }
@@ -103,7 +106,7 @@ namespace External_Crosshair_Overlay
                 {
                     if (enable)
                     {
-                        var command = QuotedExe + (DocumentsArgument ? " --documents" : "");
+                        var command = QuotedExe + (DocumentsArgument ? " --documents" : "") + " " + SingleInstance.LoginArgument;
                         if (command.Length > 260)
                             throw new InvalidOperationException("경로가 너무 깁니다 (최대 260자).");
                         key.SetValue(RunName, command, RegistryValueKind.String);
@@ -217,7 +220,7 @@ namespace External_Crosshair_Overlay
             // WPF cannot hide during Closing. Keep the input/tracking session and HWND.
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!CanHideWindow || !RevertEdits()) return;
+                if (!CanHideWindow || !CanLeaveProfile(SaveReason.Tray)) return;
                 SyncPreferences();
                 ShowLocation();
                 hideToTray();

@@ -353,6 +353,55 @@ class WindowsSmoke
         Console.WriteLine("PASS position blocked and visibility toggled while editing another profile");
     }
 
+    // AC-047. Exercise the confirmation summary without opening a modal window.
+    static void ProfileSummary()
+    {
+        var method = typeof(ECO_MainGUI).Assembly.GetType("External_Crosshair_Overlay.ProfileChanges", true)
+            .GetMethod("Describe", new[] { typeof(OverlayConfig), typeof(OverlayConfig) });
+        var before = new OverlayConfig { Alternate = new SightStyle(), UseAlternate = true };
+        var after = new OverlayConfig { Alternate = new SightStyle(), UseAlternate = true };
+        Func<string> describe = () => (string)method.Invoke(null, new object[] { before, after });
+        if (describe() != "") throw new Exception("Equal profiles produced a change summary");
+        after.Thickness = 8;
+        after.Alternate.Thickness = 17;
+        after.OffsetX = -13;
+        after.AlternateDelayMs[1] = 375;
+        after.Shortcuts = new[] { new Shortcut(75, InputAction.ToggleHide, 3) };
+        string summary = describe();
+        if (!summary.Contains("\uC2ED\uC790\uC120 \uB450\uAED8") || !summary.Contains("2 px \u2192 8 px") ||
+            !summary.Contains("\uBCF4\uC870") || !summary.Contains("2 px \u2192 17 px") ||
+            !summary.Contains("-13 px") || !summary.Contains("375 ms") ||
+            !summary.Contains("Ctrl+Shift+K") || summary.Contains("\uC911\uC559 \uC810 \uD06C\uAE30"))
+            throw new Exception("Missing changes or unchanged fields in profile summary: " + summary);
+        // AC-047. Materialize the real WPF button templates without opening a modal.
+        var type = typeof(ECO_MainGUI).Assembly.GetType("External_Crosshair_Overlay.ProfilePrompt", true);
+        foreach (bool closing in new[] { false, true })
+        {
+            var prompt = (Window)Activator.CreateInstance(type, new object[] {
+                "Confirm", "Save?", "Game.exe", "Game.exe", "Shared", "Scope", summary,
+                "Save", closing ? "Discard" : null, "Cancel", true, true, false });
+            var content = (Border)prompt.Content;
+            content.Measure(new Size(520, 482));
+            content.Arrange(new Rect(0, 0, 520, 482));
+            var footer = (ScrollViewer)((DockPanel)content.Child).Children[0];
+            var buttons = ((Panel)footer.Content).Children;
+            int cancel = 0;
+            foreach (Button button in buttons)
+            {
+                button.ApplyTemplate();
+                if (button.IsDefault && button.IsCancel) cancel++;
+                if (button.IsDefault != button.IsCancel || button.Template.FindName("Surface", button) == null)
+                    throw new Exception("Unsafe prompt button or missing surface");
+            }
+            if (cancel != 1 || buttons.Count != (closing ? 3 : 2) ||
+                (MessageBoxResult)type.GetProperty("Choice").GetValue(prompt, null) != MessageBoxResult.Cancel)
+                throw new Exception("Unsafe default prompt choice");
+            prompt.Close();
+        }
+        Console.WriteLine("PASS AC-047 real confirmation templates and safe defaults");
+        Console.WriteLine("PASS confirmation summary shows only changed fields with old and new values");
+    }
+
     static void Profiles(ECO_MainGUI main)
     {
         var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
@@ -372,9 +421,24 @@ class WindowsSmoke
             store.SetDetection("Other.exe", true);
             main.GetType().GetField("store", fields).SetValue(main, store);
             var prompt = main.GetType().GetField("askBeforeLeaving", fields);
-            var answer = MessageBoxResult.No;
+            // AC-047. Never show a real confirmation or write-error dialog in the smoke host.
+            // A nonzero count between operations is an unexpected prompt on a silent path.
+            var answer = MessageBoxResult.Yes;
             int prompts = 0;
             prompt.SetValue(main, new Func<MessageBoxResult>(() => { prompts++; return answer; }));
+            Action<MessageBoxResult, Action> confirmOnce = (response, operation) =>
+            {
+                if (prompts != 0) throw new Exception("Unexpected confirmation before " + response);
+                answer = response;
+                try { operation(); }
+                finally { answer = MessageBoxResult.Yes; }
+                if (prompts != 1) throw new Exception("Expected one confirmation for " + response + ", got " + prompts);
+                prompts = 0;
+            };
+            var report = main.GetType().GetField("showSaveError", fields);
+            report.SetValue(main, new Action<string>(message => { throw new Exception("Unexpected save error: " + message); }));
+            Action save = () => Click(main, "SaveProfile");
+            Action closeToTray = () => { main.Close(); Idle(); };
             var list = (ComboBox)main.FindName("Targets");
             var games = (ComboBox)main.FindName("DetectionGames");
             var detect = (CheckBox)main.FindName("AutoDetect");
@@ -403,12 +467,34 @@ class WindowsSmoke
             if (list.Items.Groups == null || list.Items.Groups.Count == 0 ||
                 ((System.Windows.Data.CollectionViewGroup)list.Items.Groups[0]).ItemCount != 3)
                 throw new Exception("Missing default or saved game group");
-            list.SelectedIndex = 1;
+            confirmOnce(MessageBoxResult.No, () => list.SelectedIndex = 1);
             var saveLabel = (TextBlock)main.FindName("SaveLabel");
             var profileTitle = (TextBlock)main.FindName("Profile");
-            if (action.IsEnabled || !saveLabel.Text.Contains("Offline.exe") || !profileTitle.Text.Contains("Offline.exe"))
+            var connected = (TextBlock)main.FindName("ConnectedGame");
+            var applied = (TextBlock)main.FindName("AppliedProfile");
+            var draft = (TextBlock)main.FindName("DraftStatus");
+            var impact = (TextBlock)main.FindName("SaveImpact");
+            var previewArea = (Grid)main.FindName("PreviewArea");
+            var previewBackground = previewArea.Background;
+            var frame = (Border)main.FindName("PreviewFrame");
+            var saveButton = (Button)main.FindName("SaveProfile");
+            Func<Color> accent = () =>
+            {
+                if (previewArea.Background != previewBackground || frame.Background != null || frame.IsHitTestVisible)
+                    throw new Exception("Profile status must not tint or intercept the preview");
+                var frameColor = ((SolidColorBrush)frame.BorderBrush).Color;
+                if (!SystemParameters.HighContrast && frameColor != ((SolidColorBrush)saveButton.Background).Color)
+                    throw new Exception("Preview edge and save button disagree on the editor state");
+                return frameColor;
+            };
+            var dedicatedAccent = accent();
+            Func<bool> draftShown = () => draft.IsVisible && draft.Text.Contains("\uC800\uC7A5\uB418\uC9C0 \uC54A\uC740 \uBCC0\uACBD \uC0AC\uD56D");
+            Func<TextBlock, string, bool> names = (label, game) =>
+                label.Text.IndexOf(game, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (action.IsEnabled || saveLabel.Text != "Offline.exe \uC804\uC6A9 \uD504\uB85C\uD544 \uC800\uC7A5" ||
+                !profileTitle.Text.Contains("Offline.exe") || names(connected, "Offline.exe") || draftShown())
                 throw new Exception("Saved profile must open on selection");
-            if (weight.Value != 7 || prompts != 1 || list.SelectedIndex != 1 ||
+            if (weight.Value != 7 || prompts != 0 || list.SelectedIndex != 1 ||
                 main.GetType().GetField("target", fields).GetValue(main) != null)
                 throw new Exception("Offline profile should not connect to a window");
             // AC-010: reopen a linked profile, then unlock its own saved colors.
@@ -422,7 +508,7 @@ class WindowsSmoke
             Console.WriteLine("PASS linked profile reopens and restores hidden pair");
             weight.Value = 13;
             Click(main, "RefreshTargets");
-            if (weight.Value != 13 || list.SelectedIndex != 1 || prompts != 1)
+            if (weight.Value != 13 || list.SelectedIndex != 1 || prompts != 0)
                 throw new Exception("Same game or refresh lost edits");
             Console.WriteLine("PASS saved games first and offline editing without attachment");
 
@@ -452,7 +538,7 @@ class WindowsSmoke
             retryReload.Invoke(main, null);
             if ((long)reloadDue.GetValue(main) != 0 || (IntPtr)observed.GetValue(main) != IntPtr.Zero ||
                 registrations.Contains("Other.exe") || !registrations.Contains("New.exe") ||
-                weight.Value != 13 || list.SelectedIndex != 1 || prompts != 1)
+                weight.Value != 13 || list.SelectedIndex != 1 || prompts != 0)
                 throw new Exception("List retry failed to restore the current registrations or draft");
             store.SetDetection("New.exe", false);
             store.SetDetection("Other.exe", true);
@@ -488,30 +574,27 @@ class WindowsSmoke
                 throw new Exception("Expected both actions on a single saved row");
             Click(main, "ConnectSaved");
             var attached = main.GetType().GetField("target", fields);
-            if (attached.GetValue(main) != live || weight.Value != 13 || prompts != 1)
+            if (attached.GetValue(main) != live || weight.Value != 13 || prompts != 0)
                 throw new Exception("Live connection replaced pending edits");
             if (!action.IsEnabled) throw new Exception("Cannot disconnect for editing");
             Click(main, "OpenTarget");
-            if (attached.GetValue(main) != null || weight.Value != 13 || prompts != 1)
+            if (attached.GetValue(main) != null || weight.Value != 13 || prompts != 0)
                 throw new Exception("Offline transition replaced pending edits");
             Console.WriteLine("PASS merged saved row preserves edits across attach and detach");
 
-            answer = MessageBoxResult.Cancel;
-            list.SelectedIndex = 2;
-            if (list.SelectedIndex != 1 || weight.Value != 13 || prompts != 2)
+            confirmOnce(MessageBoxResult.Cancel, () => list.SelectedIndex = 2);
+            if (list.SelectedIndex != 1 || weight.Value != 13 || prompts != 0)
                 throw new Exception("Cancel must restore current selection");
-            answer = MessageBoxResult.Yes;
             var line = (ColorField)main.FindName("LineFill");
             string color = line.Value;
             line.Value = "#ZZ";
-            list.SelectedIndex = 2;
-            if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 3)
+            confirmOnce(MessageBoxResult.Yes, () => list.SelectedIndex = 2);
+            if (list.SelectedIndex != 1 || store.Load("Offline.exe").Thickness != 7 || prompts != 0)
                 throw new Exception("Failed validation must prevent transition");
             string colorReason = failureDetail();
             if (!colorReason.Contains("\uC0C9\uC0C1") && !colorReason.Contains("#RRGGBB"))
                 throw new Exception("Invalid color missing from save failure");
             line.Value = color;
-            var report = main.GetType().GetField("showSaveError", fields);
             var originalReport = report.GetValue(main);
             string failure = null;
             report.SetValue(main, new Action<string>(message => failure = message));
@@ -558,8 +641,8 @@ class WindowsSmoke
                 throw new Exception("Deleted game missing from banner or silently recreated");
             store.SaveEditor(deleted, true);
             Console.WriteLine("PASS external deletion preserves draft and explains recovery at Save");
-            list.SelectedIndex = 2;
-            if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 4 ||
+            confirmOnce(MessageBoxResult.Yes, () => list.SelectedIndex = 2);
+            if (weight.Value != 9 || list.SelectedIndex != 2 || prompts != 0 ||
                 store.Load("Offline.exe").Thickness != 13 || store.Load("Default").Thickness != 2)
                 throw new Exception("Save must use the old key and then change profile");
             if (banner.Visibility != Visibility.Collapsed) throw new Exception("Save failure leaked into next editor");
@@ -570,11 +653,24 @@ class WindowsSmoke
                 throw new Exception("Legacy image controls or data loss");
             Console.WriteLine("PASS legacy image settings survive a shape-only edit");
             weight.Value = 6;
-            answer = MessageBoxResult.Cancel;
-            main.Close();
-            if (!main.IsVisible || prompts != 5) throw new Exception("Close cancelled");
+            confirmOnce(MessageBoxResult.Cancel, main.Close);
+            if (!main.IsVisible || !dirty() || weight.Value != 6 || store.Load("Other.exe").Thickness != 9)
+                throw new Exception("Cancelled exit lost or saved the draft");
             Click(main, "SaveProfile");
-            if (store.Load("Other.exe").Thickness != 6) throw new Exception("Manual save");
+            if (prompts != 0 || dirty() || store.Load("Other.exe").Thickness != 6)
+                throw new Exception("Disconnected dedicated save should be immediate");
+            // AC-047. Fixing an invalid input back to the saved value needs no write.
+            var originalHex = line.Value;
+            var cleanRetryFile = File.ReadAllText(store.FilePath);
+            line.Value = "#ZZ";
+            save();
+            failureDetail();
+            line.Value = originalHex;
+            save();
+            if (dirty() || banner.Visibility != Visibility.Collapsed || prompts != 0 ||
+                cleanRetryFile != File.ReadAllText(store.FilePath))
+                throw new Exception("Correcting to the original value left a stale failure or rewrote settings");
+            Console.WriteLine("PASS clean retry retires the earlier validation failure");
             list.SelectedIndex = 0;
             if (weight.Value != 2 || saveLabel.Text.Contains("Other.exe"))
                 throw new Exception("Default must open on selection");
@@ -613,7 +709,7 @@ class WindowsSmoke
             length.SetCurrentValue(TextBox.TextProperty, "173");
             activate(live);
             if (!binding.IsDirty || arm.Value == 173 || length.Text != "173" ||
-                attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2 || prompts != 5)
+                attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2 || prompts != 0)
                 throw new Exception("Lost uncommitted length on automatic switch");
             activate(foreign);
             if (attached.GetValue(main) != foreign || output().Thickness != 6 || length.Text != "173" || !binding.IsDirty)
@@ -625,7 +721,7 @@ class WindowsSmoke
             editor.SelectedIndex = 0;
             if (editor.SelectedIndex != 1 || weight.Value != 17)
                 throw new Exception("Invalid length crossed preset boundary");
-            if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 5 ||
+            if (!Validation.GetHasError(length) || length.Text != "bad" || prompts != 0 ||
                 attached.GetValue(main) != live || output().Thickness != 13 || list.SelectedIndex != 2)
                 throw new Exception("Invalid length must protect the editor while switching output");
             Click(main, "SaveProfile");
@@ -634,7 +730,7 @@ class WindowsSmoke
             length.SetCurrentValue(TextBox.TextProperty, "173");
             binding.UpdateSource();
             if (arm.Value != 173 || Validation.GetHasError(length)) throw new Exception("Length correction");
-            Click(main, "SaveProfile");
+            confirmOnce(MessageBoxResult.Yes, save);
             if (store.Load("Other.exe").Alternate.Length != 173 || output().Thickness != 13 ||
                 attached.GetValue(main) != live || list.SelectedIndex != 2)
                 throw new Exception("Corrected length save changed the connected profile");
@@ -648,12 +744,25 @@ class WindowsSmoke
             if (attached.GetValue(main) != foreign || output().Alternate.Thickness != 18)
                 throw new Exception("Unregistered app interrupted the connection");
             activate(live);
-            if (prompts != 5 || attached.GetValue(main) != live || weight.Value != 18 ||
+            if (prompts != 0 || attached.GetValue(main) != live || weight.Value != 18 ||
                 output().Thickness != 13 || !saveLabel.Text.Contains("Other.exe") ||
                 store.Load("Other.exe").Alternate.Thickness != 17 || list.SelectedIndex != 2)
                 throw new Exception("Auto-connect prompted, lost the draft or used the wrong output");
+            var mismatchAccent = accent();
+            if ((!SystemParameters.HighContrast && mismatchAccent == dedicatedAccent) ||
+                !names(connected, "Offline.exe") || !names(applied, "Offline.exe") ||
+                !names(impact, "Offline.exe") || !saveLabel.Text.EndsWith("\u2026") ||
+                !names(profileTitle, "Other.exe") || names(profileTitle, "Offline.exe") ||
+                !draftShown() ||
+                !impact.IsVisible || !impact.Text.Contains("\uC801\uC6A9\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4"))
+                throw new Exception("Connected game, applied profile, edited draft or save impact missing");
             CheckMismatchedShortcuts(main, edit(), output());
-            Click(main, "SaveProfile");
+            var beforeCrossSave = File.ReadAllText(store.FilePath);
+            confirmOnce(MessageBoxResult.Cancel, save);
+            if (!dirty() || weight.Value != 18 || attached.GetValue(main) != live || output().Thickness != 13 ||
+                File.ReadAllText(store.FilePath) != beforeCrossSave || banner.IsVisible)
+                throw new Exception("Cancelled cross-game save changed the draft, output, file or error state");
+            confirmOnce(MessageBoxResult.Yes, save);
             if (store.Load("Other.exe").Alternate.Thickness != 18 || store.Load("Offline.exe").Thickness != 13 ||
                 attached.GetValue(main) != live || output().Thickness != 13)
                 throw new Exception("Cross-game save wrote the active game or disconnected it");
@@ -665,13 +774,13 @@ class WindowsSmoke
                 throw new Exception("Stale activation attached");
             activate(live);
             if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 ||
-                connect.Visibility != Visibility.Visible || prompts != 5)
+                connect.Visibility != Visibility.Visible || prompts != 0)
                 throw new Exception("Missing auto connection to registered game");
             list.SelectedIndex = 2;
             if (attached.GetValue(main) != live || output().Thickness != 13 || weight.Value != 6)
                 throw new Exception("Manual editing detached or changed the active game");
             activate(live);
-            if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 5)
+            if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 0)
                 throw new Exception("Reactivating the same HWND did not restore the clean editor");
             Console.WriteLine("PASS automatic connection, stale focus, editor protection and same-window reactivation");
 
@@ -693,7 +802,7 @@ class WindowsSmoke
                 chosen = new WindowInteropHelper(main).Handle;
                 main.GetType().GetMethod("ObserveWindow", fields).Invoke(main, new object[] { chosen });
                 Idle();
-                if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 5)
+                if (attached.GetValue(main) != live || list.SelectedIndex != 1 || weight.Value != 13 || prompts != 0)
                     throw new Exception("Paused discovery stopped tracking the connected game");
             }
             finally
@@ -731,7 +840,7 @@ class WindowsSmoke
                 }
                 tick();
                 if (attached.GetValue(main) != foreign || output().Thickness != 6 ||
-                    edit().Thickness != 14 || retry.GetValue(main) != null || prompts != 5)
+                    edit().Thickness != 14 || retry.GetValue(main) != null || prompts != 0)
                     throw new Exception("Unlock did not retry with the original draft");
                 activate(live);
                 using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -769,10 +878,10 @@ class WindowsSmoke
             var sibling = WindowRow(rowType, "Offline.exe", second);
             weight.Value = 15;
             activate(sibling);
-            if (attached.GetValue(main) != sibling || weight.Value != 15 || list.SelectedIndex != 1 || prompts != 5)
+            if (attached.GetValue(main) != sibling || weight.Value != 15 || list.SelectedIndex != 1 || prompts != 0)
                 throw new Exception("Same EXE activation lost unsaved values");
             Click(main, "SaveProfile");
-            if (attached.GetValue(main) != sibling || store.Load("Offline.exe").Thickness != 15)
+            if (prompts != 0 || attached.GetValue(main) != sibling || store.Load("Offline.exe").Thickness != 15)
                 throw new Exception("Connected save detached");
             // AC-036/043. Reproduce a tracking tick during the modal save question.
             var originalPrompt = prompt.GetValue(main);
@@ -891,7 +1000,7 @@ class WindowsSmoke
             refreshSight.Invoke(main, null);
             Console.WriteLine("PASS unfocused release counts one visible change and no masked changes");
             Console.WriteLine("PASS movement, wheel, keyboard idle wake and tray statistics gate");
-            // AC-036/042. Inject only the hide action. Do not create a tray icon or register startup.
+            // AC-036/042/047. Use the injected confirmation and hide actions without a real tray icon.
             var hide = main.GetType().GetField("hideToTray", fields);
             hide.SetValue(main, new Action(main.Hide));
             var beforeClose = File.ReadAllText(store.FilePath);
@@ -900,18 +1009,25 @@ class WindowsSmoke
             line.Value = "#ZZ";
             length.SetCurrentValue(TextBox.TextProperty, "invalid");
             binding.UpdateSource();
-            main.Close();
-            Idle();
+            confirmOnce(MessageBoxResult.Cancel, closeToTray);
+            if (!main.IsVisible || !dirty() || weight.Value != 16 || line.Valid || length.Text != "invalid" ||
+                attached.GetValue(main) != live || File.ReadAllText(store.FilePath) != beforeClose)
+                throw new Exception("Cancelled tray close must keep invalid inputs and the active editor");
+            confirmOnce(MessageBoxResult.Yes, closeToTray);
+            if (!main.IsVisible || !dirty() || !banner.IsVisible || weight.Value != 16 || line.Valid ||
+                length.Text != "invalid" || attached.GetValue(main) != live || File.ReadAllText(store.FilePath) != beforeClose)
+                throw new Exception("Failed validation on tray close must keep the editor and original file");
+            confirmOnce(MessageBoxResult.No, closeToTray);
             if (main.IsVisible || attached.GetValue(main) != live || weight.Value != inherited ||
                 !line.Valid || binding.IsDirty || Validation.GetHasError(length) || length.Text == "invalid" ||
-                prompts != 5 || store.SavedGames().Length != 1 || File.ReadAllText(store.FilePath) != beforeClose)
+                prompts != 0 || store.SavedGames().Length != 1 || File.ReadAllText(store.FilePath) != beforeClose)
                 throw new Exception("Tray close must revert invalid edits without saving or detaching");
             main.Show();
             Idle();
             weight.Value = 17;
             Click(main, "RevertProfile");
             if (!main.IsVisible || attached.GetValue(main) != live || weight.Value != inherited ||
-                detect.IsChecked != true || prompts != 5 || File.ReadAllText(store.FilePath) != beforeClose)
+                detect.IsChecked != true || prompts != 0 || File.ReadAllText(store.FilePath) != beforeClose)
                 throw new Exception("Revert must leave the editor and detection active");
             hide.SetValue(main, null);
             Console.WriteLine("PASS close to tray and manual revert keep connection and default inheritance");
@@ -944,15 +1060,62 @@ class WindowsSmoke
             weight.Value = 8;
             activate(foreign);
             if (attached.GetValue(main) != foreign || output().Thickness != 6 || edit().Game != "Default" ||
-                weight.Value != 8 || prompts != 5 || store.Load("Default").Thickness != 2)
+                weight.Value != 8 || prompts != 0 || store.Load("Default").Thickness != 2)
                 throw new Exception("Dedicated game replaced or saved a dirty default");
             activate(live);
             if (attached.GetValue(main) != live || output().Thickness != 8 || list.SelectedIndex != 0)
                 throw new Exception("Default preview did not resume on game switch");
-            Click(main, "SaveProfile");
+            if (saveLabel.Text != "\uACF5\uC6A9 \uAE30\uBCF8 \uC124\uC815 \uC800\uC7A5\u2026" || !names(connected, "Offline.exe") ||
+                !names(applied, "\uAE30\uBCF8 \uC124\uC815") || !names(profileTitle, "\uAE30\uBCF8 \uC124\uC815") || !draftShown())
+                throw new Exception("Shared default or its affected game is unclear");
+            var sharedAccent = accent();
+            if (!impact.Text.Contains("\uC804\uC6A9 \uD504\uB85C\uD544\uC774 \uC5C6\uB294 \uBAA8\uB4E0 \uAC8C\uC784") ||
+                (!SystemParameters.HighContrast && (sharedAccent == dedicatedAccent || sharedAccent == mismatchAccent)))
+                throw new Exception("Shared scope must be clear and distinct from dedicated and mismatched editing");
+            confirmOnce(MessageBoxResult.Cancel, save);
+            if (store.Load("Default").Thickness != 2 || !dirty() || output().Thickness != 8 || banner.IsVisible)
+                throw new Exception("Cancelled shared save lost the draft or wrote the file");
+            confirmOnce(MessageBoxResult.Yes, save);
             if (store.SavedGames().Length != 1 || store.Load("Default").Thickness != 8 ||
                 attached.GetValue(main) != live || store.Load("Other.exe").Thickness != 6)
                 throw new Exception("Default save recreated the override or changed another game");
+
+            // AC-047. No prompt for a clean save. Save-and-leave must not ask a
+            // second time, even for the shared default. Retry after a locked write.
+            save();
+            if (dirty() || draftShown() || prompts != 0) throw new Exception("Redundant shared save confirmation");
+            weight.Value = 9;
+            confirmOnce(MessageBoxResult.Yes, () => list.SelectedIndex = 1);
+            if (edit().Game != "Other.exe" || dirty() || store.Load("Default").Thickness != 9 ||
+                attached.GetValue(main) != live || output().Thickness != 9)
+                throw new Exception("Saving the shared profile before switching changed the wrong target");
+            list.SelectedIndex = 0;
+            weight.Value = 8;
+            var beforeTraySave = File.ReadAllText(store.FilePath);
+            hide.SetValue(main, new Action(main.Hide));
+            failure = null;
+            report.SetValue(main, new Action<string>(message => failure = message));
+            try
+            {
+                using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    confirmOnce(MessageBoxResult.Yes, closeToTray);
+            }
+            finally { report.SetValue(main, originalReport); }
+            if (failure == null || !main.IsVisible || !banner.IsVisible || !dirty() || weight.Value != 8 ||
+                attached.GetValue(main) != live || File.ReadAllText(store.FilePath) != beforeTraySave)
+                throw new Exception("Failed tray save hid the editor, dropped the draft or overwrote the file");
+            confirmOnce(MessageBoxResult.Yes, closeToTray);
+            if (main.IsVisible || dirty() || store.Load("Default").Thickness != 8 ||
+                attached.GetValue(main) != live || output().Thickness != 8)
+                throw new Exception("Tray retry did not save the shared profile and hide the editor");
+            main.Show();
+            Idle();
+            closeToTray();
+            if (main.IsVisible || prompts != 0) throw new Exception("Clean tray close asked for confirmation");
+            main.Show();
+            Idle();
+            hide.SetValue(main, null);
+            Console.WriteLine("PASS shared save, switch and tray close confirm once, retain failed writes and retry");
             activate(foreign);
             if (weight.Value != 6 || edit().Game != "Other.exe" || list.SelectedIndex != 1)
                 throw new Exception("Clean editor did not follow the dedicated profile");
@@ -1004,7 +1167,7 @@ class WindowsSmoke
             currentInput().ToggleAlternate();
             activate(live);
             if (attached.GetValue(main) != live || output().Game != "Default" || output().DelayMs(1) != 0 ||
-                edit().Game != "Other.exe" || ads.Text != "1500" || prompts != 5)
+                edit().Game != "Other.exe" || ads.Text != "1500" || prompts != 0)
                 throw new Exception("Invalid ADS edit blocked the game switch or followed the output");
             activate(foreign);
             if (attached.GetValue(main) != foreign || ads.Text != "1500" || output().DelayMs(1) != 200 ||
@@ -1019,7 +1182,8 @@ class WindowsSmoke
             Click(main, "SaveProfile");
             var adsMessage = failureDetail();
             CheckSaveLayout(main, banner);
-            if (!adsUnchanged() || !dirty() || ads.Text != "1500" || weight.Value != 7 ||
+            if (!draftShown() || !draft.Text.Contains("\uC785\uB825 \uC624\uB958") || prompts != 0 ||
+                !adsUnchanged() || !dirty() || ads.Text != "1500" || weight.Value != 7 ||
                 !adsMessage.Contains("1000") || !adsMessage.Contains("200"))
                 throw new Exception("Invalid ADS must block saving other edits without discarding them");
             currentInput().Toggle();
@@ -1041,10 +1205,9 @@ class WindowsSmoke
             try
             {
                 hide.SetValue(main, new Action(main.Hide));
-                main.Close();
-                Idle();
+                confirmOnce(MessageBoxResult.No, closeToTray);
                 if (main.IsVisible || attached.GetValue(main) != foreign || dirty() || ads.Text != "200" ||
-                    output().DelayMs(1) != 200 || !adsUnchanged() || prompts != 5)
+                    output().DelayMs(1) != 200 || !adsUnchanged() || prompts != 0)
                     throw new Exception("Tray close must discard the empty ADS edit without saving");
                 main.Show();
                 Idle();
@@ -1059,7 +1222,7 @@ class WindowsSmoke
                 throw new Exception("Correction must retire the old error without an implicit save");
             Click(main, "SaveProfile");
             if (dirty() || output().DelayMs(1) != 375 || store.Load("Other.exe", true).DelayMs(1) != 375 ||
-                attached.GetValue(main) != foreign || prompts != 5 || banner.Visibility != Visibility.Collapsed)
+                attached.GetValue(main) != foreign || prompts != 0 || banner.Visibility != Visibility.Collapsed)
                 throw new Exception("Corrected ADS delay did not save to its own game");
             Console.WriteLine("PASS ADS save failure clears on revert and successful save");
             activate(live);
@@ -1070,7 +1233,8 @@ class WindowsSmoke
             games.SelectedItem = "Offline.exe";
             if (!((Button)main.FindName("CreateProfile")).IsEnabled) throw new Exception("Cannot create override");
             Click(main, "CreateProfile");
-            if (!dirty() || edit().Game != "Offline.exe" || weight.Value != 8 ||
+            if (!draftShown() || !saveLabel.Text.Contains("\uC0C8 \uC804\uC6A9") || saveLabel.Text.EndsWith("\u2026") ||
+                !dirty() || edit().Game != "Offline.exe" || weight.Value != 8 ||
                 store.SavedGames().Length != 1 || attached.GetValue(main) != live)
                 throw new Exception("Expected an unsaved explicit copy of Default");
             Click(main, "RevertProfile");
@@ -1095,12 +1259,12 @@ class WindowsSmoke
                         throw new Exception("Missing active draft before locking the test store");
                     using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
                     {
-                        if (viaTray) main.Close();
+                        if (viaTray) confirmOnce(MessageBoxResult.No, closeToTray);
                         else Click(main, "RevertProfile");
                         Idle();
                         bool expectedVisible = !viaTray;
                         if (main.IsVisible != expectedVisible || new WindowInteropHelper(main).Handle != originalHandle ||
-                            attached.GetValue(main) != live || dirty() || prompts != 5 || list.SelectedIndex != 0 ||
+                            attached.GetValue(main) != live || dirty() || prompts != 0 || list.SelectedIndex != 0 ||
                             edit().Game != "Default" || output().Game != "Default" ||
                             weight.Value != 8 || output().Thickness != 8)
                             throw new Exception("Locked draft discard failed via " + (viaTray ? "tray close" : "Revert"));
@@ -1125,7 +1289,7 @@ class WindowsSmoke
             if (output().Thickness != 12 || store.Load("Default").Thickness != 8 || store.SavedGames().Length != 1)
                 throw new Exception("Draft must preview on its own game without saving");
             Click(main, "SaveProfile");
-            if (dirty() || store.SavedGames().Length != 2 || store.Load("Offline.exe", true).Thickness != 12 ||
+            if (prompts != 0 || dirty() || store.SavedGames().Length != 2 || store.Load("Offline.exe", true).Thickness != 12 ||
                 store.Load("Default").Thickness != 8 || attached.GetValue(main) != live || output().Thickness != 12 ||
                 store.LoadDetected("Offline.exe") == null)
                 throw new Exception("Saving the dedicated profile changed Default, detection or connection");
@@ -1172,19 +1336,18 @@ class WindowsSmoke
             Console.WriteLine("PASS keyboard unassign without modifying source");
             // AC-036. Invalid target text cannot leak to the next profile, even
             // when setting the slider to its saved value raises no change event.
-            answer = MessageBoxResult.No;
             ((ComboBox)main.FindName("Mode")).SelectedIndex = 0;
             var previousLength = arm.Value;
             length.SetCurrentValue(TextBox.TextProperty, "bad");
             binding.UpdateSource();
             if (!Validation.GetHasError(length)) throw new Exception("Expected invalid length");
-            list.SelectedIndex = 1;
+            confirmOnce(MessageBoxResult.No, () => list.SelectedIndex = 1);
             if (list.SelectedIndex != 1 || arm.Value != previousLength || binding.IsDirty ||
-                Validation.GetHasError(length) || length.Text == "bad" || prompts != 6)
+                Validation.GetHasError(length) || length.Text == "bad" || prompts != 0)
                 throw new Exception("Discarded invalid text leaked across profiles");
             Console.WriteLine("PASS discard invalid text across equal lengths");
             main.Close();
-            if (main.IsVisible || prompts != 6) throw new Exception("Redundant prompt on clean close");
+            if (main.IsVisible || prompts != 0) throw new Exception("Redundant prompt on clean close");
             Console.WriteLine("PASS discard, cancel, invalid save, save before switch and clean close");
         }
         finally
@@ -1549,6 +1712,7 @@ class WindowsSmoke
         Console.WriteLine("PASS independent AA, 1px arms, ring and dot switch");
         SiblingWindows(main);
         ObserveStartup(main);
+        ProfileSummary();
         Profiles(main);
         app.Shutdown();
     }

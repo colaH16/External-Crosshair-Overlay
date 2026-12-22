@@ -88,13 +88,14 @@ namespace External_Crosshair_Overlay
         ShortcutBindings bindings = new ShortcutBindings(null);
 
         string savedSnapshot;
-        Func<MessageBoxResult> askBeforeLeaving;
+        Func<MessageBoxResult> askBeforeLeaving = null; // Optional WindowsSmoke prompt substitute.
         Action<string> showSaveError;
 
         public ECO_MainGUI()
         {
             InitializeComponent();
             CreateMouseRows();
+            ArmText.TextChanged += (s, e) => QueueDraftStatus();
             entryTimer.Tick += EntryDue;
             Deactivated += (s, args) => { if (testing != null) SetTestMode(false); };
             // Read our own assembly even when the window is hosted by WindowsSmoke.exe.
@@ -104,9 +105,6 @@ namespace External_Crosshair_Overlay
                 .FirstOrDefault(a => a.Key == "OverlayBuild")?.Value;
             var label = string.IsNullOrEmpty(build) || build == "local" ? "로컬 빌드" : "빌드 #" + build;
             Title += $"  v{version} · {label}";
-            askBeforeLeaving = () => MessageBox.Show(this,
-                ProfileName + "의 변경 사항을 저장할까요?\n\n예     ·  저장\n아니요  ·  변경 버리기\n취소   ·  편집 계속",
-                "저장하지 않은 변경", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
             showSaveError = message => MessageBox.Show(this, message, "저장 실패", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -219,13 +217,6 @@ namespace External_Crosshair_Overlay
         // updates the slider. Do not commit or discard it on activation.
         bool PendingLength => ArmText.GetBindingExpression(TextBox.TextProperty)?.IsDirty == true ||
             Validation.GetHasError(ArmText);
-
-        bool CanLeaveProfile()
-        {
-            if (!PendingLength && !HasChanges) return true;
-            var answer = askBeforeLeaving();
-            return answer == MessageBoxResult.No || (answer == MessageBoxResult.Yes && TrySave());
-        }
 
         static bool SharingViolation(Exception ex)
         {
@@ -377,7 +368,7 @@ namespace External_Crosshair_Overlay
             // New dedicated drafts have no saved row yet.
             if (current == null)
             {
-                current = new Target { Game = config.Game, Title = config.Game + "  ·  미저장", Temporary = true };
+                current = new Target { Game = config.Game, Title = config.Game + "  ·  저장 전", Temporary = true };
                 rows.Insert(1, current);
                 changed = true;
             }
@@ -433,15 +424,6 @@ namespace External_Crosshair_Overlay
                 target == null ? "선택한 설정을 편집 중입니다." : "연결을 해제하고 편집만 합니다.";
         }
 
-        void UpdateProfileLabels()
-        {
-            var source = Output.Game == "Default" ? "기본 설정" : Output.Game;
-            var label = target == null ? "미연결" : "연결 " + target.Game + "  ·  적용 " + source;
-            Profile.Text = label + "  ·  편집 " + ProfileName + (creating ? " (새 전용)" : "");
-            EditApplied.Visibility = EditingOutput ? Visibility.Collapsed : Visibility.Visible;
-            SaveLabel.Text = ProfileName + (creating ? " 전용 설정 저장" : " 저장");
-        }
-
         void ConnectProfile(object sender, RoutedEventArgs e)
         {
             var profile = Targets.SelectedItem as Target;
@@ -493,7 +475,7 @@ namespace External_Crosshair_Overlay
         void EditProfile(string game, bool create = false)
         {
             if (!create && SameGame(game)) { SelectCurrent(); return; }
-            if (!CanLeaveProfile()) { SelectCurrent(); return; }
+            if (!CanLeaveProfile(SaveReason.Switch)) { SelectCurrent(); return; }
             try
             {
                 var next = store.LoadImportSource(create ? "Default" : game);
@@ -565,7 +547,7 @@ namespace External_Crosshair_Overlay
                 UpdateVisibility();
                 Track();
                 Status.Text = EditingOutput ? "게임 창에 연결했습니다." :
-                    "미저장 편집 유지  ·  게임에는 저장된 설정을 적용합니다. 위치 조정은 적용 설정을 편집할 때 가능합니다.";
+                    "저장되지 않은 변경 사항이 있습니다. 게임에는 저장된 프로필을 적용합니다. 위치 조정은 적용 설정을 편집할 때 가능합니다.";
             }
 
             Target row;
@@ -637,6 +619,7 @@ namespace External_Crosshair_Overlay
             loading = false;
             Apply();
             savedSnapshot = ConfigSaver.Snapshot(config);
+            UpdateDraftStatus();
             Status.Text = status;
         }
 
@@ -996,22 +979,33 @@ namespace External_Crosshair_Overlay
 
         void RefreshSaveFailure()
         {
+            UpdateDraftStatus();
             if (loading || SaveFailure.Visibility != Visibility.Visible) return;
             SaveFailureDetail.Text = ValidationIssue() ?? writeFailure ?? "변경 사항을 반영하려면 다시 저장하세요.";
         }
 
-        bool TrySave()
+        bool TrySave(bool confirmed = false)
         {
-            if (!InvalidDelay && PendingLength)
-                ArmText.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            if (profileDialog) return false;
+            CommitLength();
             string issue = ValidationIssue();
             if (issue != null)
             {
                 Status.Text = "저장 실패  ·  " + ProfileName;
                 SaveFailureDetail.Text = issue;
                 SaveFailure.Visibility = Visibility.Visible;
+                UpdateDraftStatus();
+                if (confirmed) FocusInvalidField();
                 return false;
             }
+            if (!confirmed && !HasChanges && File.Exists(store.FilePath))
+            {
+                ClearSaveFailure();
+                Status.Text = "저장할 변경 사항이 없습니다.";
+                return true;
+            }
+            if (!confirmed && NeedsConfirmation &&
+                AskProfile(SaveReason.Direct) != MessageBoxResult.Yes) return false;
             // AC-036. Prepare both snapshots before committing. A failed write
             // must not advance the baseline or mark a new draft as saved.
             string nextSnapshot;
@@ -1037,7 +1031,8 @@ namespace External_Crosshair_Overlay
             savedSnapshot = nextSnapshot;
             applied = nextApplied;
             creating = false;
-            Status.Text = "저장 완료  ·  " + ProfileName;
+            UpdateProfileLabels();
+            Status.Text = "저장 완료  ·  " + SavingName;
             Reload(null, null);
             return true;
         }
@@ -1215,14 +1210,14 @@ namespace External_Crosshair_Overlay
             {
                 if (!EditingOutput)
                 {
-                    Status.Text = "편집 대상과 적용 설정이 다릅니다. ‘적용 설정 편집’을 눌러 위치를 조정하세요.";
+                    Status.Text = "편집 중인 프로필과 적용된 프로필이 다릅니다. ‘적용 설정 편집’을 눌러 위치를 조정하세요.";
                     return;
                 }
                 adjusting = !adjusting;
                 UpdateVisibility();
                 if (visible) RecordChange(start);
             }
-            else if (adjusting && EditingOutput)
+            else if (adjusting && EditingOutput && !profileDialog)
             {
                 int x = config.OffsetX, y = config.OffsetY;
                 switch (action)
@@ -1242,6 +1237,7 @@ namespace External_Crosshair_Overlay
                 if (x == config.OffsetX && y == config.OffsetY) return;
                 UpdateOffsets();
                 if (visible) RecordChange(start);
+                QueueDraftStatus();
             }
         }
 

@@ -28,7 +28,7 @@ namespace External_Crosshair_Overlay
             RefreshList();
         }
 
-        static string Label(int vk, int flags)
+        internal static string Label(int vk, int flags)
         {
             var keyName = KeyInterop.KeyFromVirtualKey(vk);
             string label = vk == 0xBB ? "=" : vk == 0xBD ? "-" : keyName.ToString();

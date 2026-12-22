@@ -8,8 +8,8 @@ namespace External_Crosshair_Overlay
 {
     public partial class ECO_MainGUI
     {
-        static readonly string[] MouseNames = { "왼쪽", "오른쪽", "휠 클릭", "마우스 4", "마우스 5" };
-        static readonly string[] ActionNames = {
+        internal static readonly string[] MouseNames = { "왼쪽", "오른쪽", "휠 클릭", "마우스 4", "마우스 5" };
+        internal static readonly string[] ActionNames = {
             "사용 안 함", "누르는 동안 숨기기", "표시 / 숨김 전환", "누르는 동안 보조 사용", "기본 / 보조 전환",
             "위치 조정 모드", "왼쪽 1px", "오른쪽 1px", "위 1px", "아래 1px",
             "왼쪽 10px", "오른쪽 10px", "위 10px", "아래 10px"
